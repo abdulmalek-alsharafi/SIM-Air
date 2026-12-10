@@ -1,49 +1,91 @@
 # NRFR PRO
 
-**NRFR PRO**（包名：`com.github.nrfr.pro`）是一款基于 Shizuku 的免 Root、免重启四层无痕 SIM 运营商与区域身份管理工具，融合 **Apple Human Interface Guidelines (Liquid Glass)** 视觉质感与 **全品牌 Android 系统自适应 UI 引擎**。
+> **专为新版安卓（Android 14 / 15 / 16 / 17，API 34–37+）深度适配**的免 Root、免重启四层无痕 SIM 国家码与运营商修改工具  
+> 同时向下兼容至 Android 8.0（API 26），内置 **Apple HIG 液态玻璃质感 × 全品牌 Android 系统自动识别适配 UI**
 
-- **GitHub 开源仓库**：https://github.com/ken-0819/NRFR-Pro
-- **作者抖音号**：`KeYanken`
-- **最低系统要求**：Android 8.0 (API 26) — 全面适配至 Android 17 (API 37+)
+[![Android](https://img.shields.io/badge/Android-8.0%20~%2017%20(API%2026--37%2B)-34C759?style=flat-square&logo=android&logoColor=white)](https://github.com/ken-0819/NRFR-Pro/releases)
+[![Release](https://img.shields.io/badge/Release-v2.2.0-007AFF?style=flat-square)](https://github.com/ken-0819/NRFR-Pro/releases/tag/v2.2.0)
+[![No Root](https://img.shields.io/badge/Shizuku-免%20Root%20免重启-5856D6?style=flat-square)](https://github.com/RikkaApps/Shizuku)
+[![Original](https://img.shields.io/badge/Original-Ackites%2FNrfr-1D1D1F?style=flat-square&logo=github)](https://github.com/Ackites/Nrfr)
 
----
-
-## 核心特性
-
-### 1. Apple HIG 质感 × 全品牌 Android 自适应界面
-- **自动设备与系统识别**（`DeviceEnvDetector`）：零额外权限自动探测机型、Android 版本 (API 26–37+) 与定制 ROM（**OriginOS / Funtouch OS / HyperOS / MIUI / ColorOS / OxygenOS / realme UI / One UI / HarmonyOS / EMUI / MagicOS / Flyme / Nothing OS / Pixel AOSP**），自动匹配对应系统的色彩韵律与同心圆角几何，并支持随时切换 **Apple Liquid Glass** 纯净苹果风或其它系统风格。
-- **跨版本 Android 能力渐进增强**：
-  - `API 31+`（Android 12–17）：窗口背景硬件毛玻璃、莫奈壁纸动态取色、物理屏幕圆角同心适配。
-  - `API 30`（Android 11）：`WindowInsetsController` 沉浸式状态栏/手势条与挖孔安全区。
-  - `API 26–29`（Android 8–10）：稳定降级兼容渲染，无崩溃零闪退。
-- **纯矢量自绘旗舰组件**：
-  - iOS 26 风格顶部 **8 段余弦渐变雾化顶栏** + 大标题折叠衔接。
-  - **可拖动同心全圆润胶囊 SIM 滑块**（1:1 跟手拖拽、中点触感反馈、速度感知轻甩切卡）。
-  - 自绘 **Apple Health 环形隐蔽度仪表盘**、**iOS 物理弹簧开关**、**SF Symbols 风格几何矢量图标**与**悬浮液态玻璃底栏**。
-
-### 2. 零闪退四层无痕 SIM 掩埋
-- **免重启提权通道**：采用 `INSTR_FLAG_NO_RESTART` 免杀进程执行，点击应用后不再重启或闪退。
-- **四层协同覆写**：
-  1. 深度层：覆写 SIM MCC/MNC、SPN、PNN 与 CarrierId。
-  2. 配置层：14+ 项 `CarrierConfig` 全量覆盖（ISO / PLMN / OPL / PNN / SPDI / EHPLMN / 防漫游）。
-  3. 品牌层：同步覆写 `UiccPort` 网络显示品牌。
-  4. 卡槽层：同步更新 `Subscription` 卡槽名称。
-- **完整审计与一键无损还原**：首次覆写前自动备份原始 SIM 参数，双路持久化日志并实时回读 8 维度状态。
+> ### 原项目声明与致敬
+> 本项目 **NRFR PRO** 基于原作者 **Antkites** 开源的 **[Ackites/Nrfr](https://github.com/Ackites/Nrfr)** 思想进行独立重构与深度增强：
+> - **原作者**：Antkites（GitHub 主页：https://github.com/Ackites ）
+> - **原项目仓库**：https://github.com/Ackites/Nrfr （原包名：`com.github.nrfr`）
+> - **本仓库（NRFR PRO）**：https://github.com/ken-0819/NRFR-Pro （独立包名：`com.github.nrfr.pro`，可与原版共存）
+> - **二次开发作者抖音号**：`KeYanken`
 
 ---
 
-## 本地编译（纯 Java + Android SDK，无需 Gradle）
+## 为什么做 NRFR PRO？—— 重点针对新版安卓深度适配
 
-项目零第三方重依赖，依赖 `aapt2`、`javac`、`d8`、`apksigner` 即可在数秒内完成编译与 v2+v3 签名（产物体积仅 ~160 KB）：
+随着 **Android 14 / 15 / 16 / 17（API 34–37+）** 对隐藏 API、`CarrierConfig` 持久化、Instrumentation 进程行为、强制全面屏（Edge-to-Edge）及分区存储（Scoped Storage）的持续收紧，旧版方案在新系统上容易出现**闪退/强制重启、写入失效、仍暴露 `460xx` MCC/MNC、界面被状态栏/手势条遮挡**等问题。
+
+**NRFR PRO 针对新版安卓做了全链路重写与实机验证（已在 Android 17 / API 37 实机完整跑通）：**
+
+| 新版安卓痛点 | Android 版本 | NRFR PRO 适配方案 |
+| :--- | :---: | :--- |
+| `startInstrumentation` 触发应用被杀进程/闪退 | Android 12–17 | 采用 `INSTR_FLAG_NO_RESTART (0x8)` 免重启提权通道，借 Shell 权限身份执行，**点应用不杀进程、不闪退**，并在被系统拒绝时自动回退兼容模式 |
+| 仅改 3 项字段仍被第三方 App 读出 `460xx` / 国内 CarrierId | Android 11–17 | 升级 **四层协同无痕掩埋**：同步覆写 SIM `MCC/MNC` & `CarrierId` + 14 项 `CarrierConfig`（ISO / PLMN / OPL / PNN / SPDI / EHPLMN / 防漫游）+ `UiccPort` 品牌 + `Subscription` 卡槽名 |
+| `CarrierConfigManager.overrideConfig` 签名变更及 `persistent=true` 受限 | Android 14–17 | 多版本反射签名自适配 + 自动降级非持久化覆写 + 内置完整原始参数备份与一键无损还原 |
+| 强制 Edge-to-Edge 全面屏、挖孔屏、手势小白条遮挡 | Android 15–17 | 全版本 `WindowInsets` 安全区引擎（API 30+ `systemBars \| displayCutout`，API 28–29 兼容兜底），杜绝顶栏/底栏遮挡 |
+| 隐藏 API 限制 (`HiddenApiBypass`) 与高版本 `SubscriptionManager` 变动 | Android 14–17 | 结合 `HiddenApiBypass` 与 Shizuku Binder 封装，兼容 `SubscriptionManager.getSubscriptionId(slot)`（API 34+）与 `TelephonyFrameworkInitializer` |
+| 分区存储导致外部目录日志写入失败 | Android 11–17 | 双路日志持久化（App 专属存储 100% 稳定主路径 + `/sdcard/Download/NRFR_PRO/` 镜像 + 应用内实时彩色日志审计抽屉） |
+
+---
+
+## 全版本 Android 视觉能力与全系统自动适配
+
+应用启动时零权限自动探测设备型号、**Android 版本（API 26–37+）** 与定制系统名称，自动切换对应系统的视觉参数与交互能力：
+
+- **Android 12–17（API 31–37+）**：启用硬件弹窗背景毛玻璃（`setBlurBehindRadius`）、壁纸莫奈动态取色、物理屏幕同心圆角、120Hz/144Hz 弹性微动效。
+- **Android 10–11（API 29–30）**：`WindowInsetsController` 沉浸式状态栏/导航栏与深浅色自动跟随。
+- **Android 8–9（API 26–28）**：经典轻量降级渲染层，确保低版本同样流畅零崩溃。
+- **自动识别定制 ROM 并融合 Apple HIG 美学**：支持 **OriginOS / Funtouch OS / HyperOS / MIUI / ColorOS / OxygenOS / realme UI / One UI / HarmonyOS / EMUI / MagicOS / Flyme / Nothing OS / Pixel AOSP**，也可在应用内一键自由切换 **Apple Liquid Glass** 纯净苹果风或预览任意系统风格。
+- **纯矢量自绘旗舰交互**：顶部 8 段余弦渐变雾化顶栏、可 1:1 跟手拖动的同心全圆润胶囊 SIM 滑块、环形隐蔽度仪表盘、iOS 物理弹簧开关、SF Symbols 风格矢量图标与悬浮液态玻璃底栏。
+
+---
+
+## 与原版核心对比
+
+| 维度 | 原版 [Ackites/Nrfr](https://github.com/Ackites/Nrfr) | NRFR PRO（本仓库） |
+| :--- | :--- | :--- |
+| 新版安卓支持 | 最高适配至 Android 14（targetSdk 34） | **深度适配 Android 14 / 15 / 16 / 17（API 37 实机验证）**，向下兼容至 Android 8 |
+| 提权执行体验 | 触发系统重启宿主进程 | **免重启零闪退**（`INSTR_FLAG_NO_RESTART`），实时回读 8 维度对比 |
+| 隐蔽覆盖深度 | 国家码 + 运营商名（3 项字段） | **4 层协同全覆写**（含 MCC/MNC、CarrierId、14+ CarrierConfig、防漫游、卡槽名） |
+| 界面与包体积 | Material3 Compose（约 7 MB） | **纯原生自绘 Apple HIG + 多系统自适应（约 154 KB）** |
+| 安装包名 | `com.github.nrfr` | `com.github.nrfr.pro`（独立共存，互不冲突） |
+
+---
+
+## 使用说明
+
+1. 前往 [Releases 页面](https://github.com/ken-0819/NRFR-Pro/releases) 下载最新 `NRFR-PRO-*.apk` 并安装。
+2. 安装并启动 [Shizuku](https://github.com/RikkaApps/Shizuku)（通过无线调试或电脑 ADB 激活即可，无需 Root）。
+3. 打开 **NRFR PRO**，在顶部状态卡点击「立即授权」授予 Shizuku 权限。
+4. 拖动或点击顶部胶囊滑块选择 SIM1 / SIM2，选定目标国家与运营商后点击底部「立即应用掩埋」即可实时生效；随时可点「还原」无损恢复原始配置。
+
+> **透明说明**：
+> - 无 Root 条件下，物理蜂窝基站实时广播的 `netIso / netOp` 由所在信号塔决定；如需连基站项也完全清零，配合开启「飞行模式 + Wi-Fi」即可。
+> - Android 14+ 系统对非系统应用限制持久化覆写，手机重启后重新打开应用一键点击应用即可恢复。
+
+---
+
+## 本地编译（无需 Gradle，数秒出包）
+
+本项目不依赖臃肿构建链，仅需 `aapt2`、`javac`（JDK 11+）、`d8`、`apksigner` 即可本地极速编译签名：
 
 ```bash
 bash build.sh
 ```
 
-> 产物输出至 `dist/NRFR-PRO-2.2.0.apk`。本地签名密钥会在首次执行 `build.sh` 时自动生成于 `scripts/nrfr-v2.jks`（已被 `.gitignore` 忽略，不提交至仓库）。
+编译产物输出至 `dist/NRFR-PRO-2.2.0.apk`（首次运行自动在本地生成 `scripts/nrfr-v2.jks`，该密钥文件已被 `.gitignore` 严格忽略，不会提交到仓库）。
 
 ---
 
-## 致谢
+## 致谢与版权声明
 
-致敬原开源项目：[Ackites/Nrfr](https://github.com/Ackites/Nrfr) (`com.github.nrfr`) 与 [RikkaApps/Shizuku](https://github.com/RikkaApps/Shizuku)。
+- **原项目作者**：Antkites — https://github.com/Ackites
+- **原开源仓库**：[Ackites/Nrfr](https://github.com/Ackites/Nrfr) — 感谢原作者开创性的免 Root `CarrierConfig` SIM 修改思路！
+- **提权框架**：[RikkaApps/Shizuku](https://github.com/RikkaApps/Shizuku) & [LSPosed/AndroidHiddenApiBypass](https://github.com/LSPosed/AndroidHiddenApiBypass)
+- **NRFR PRO 维护与反馈**：GitHub Issues 或抖音搜索 **`KeYanken`**
