@@ -519,8 +519,8 @@ public final class MainActivity extends Activity {
         box.addView(largeTitleRow, tlLp);
 
         TextView subTitle = new TextView(this);
-        subTitle.setText("无痕 SIM 运营商与区域身份管理 · 抖音 " + AppMeta.DOUYIN_ID);
-        subTitle.setTextSize(13.5f);
+        subTitle.setText("无痕 SIM 运营商与区域身份管理");
+        subTitle.setTextSize(14f);
         subTitle.setTextColor(pal.textSecondary);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
