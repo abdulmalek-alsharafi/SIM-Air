@@ -1,0 +1,1856 @@
+package com.github.nrfr.pro;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.PathInterpolator;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import com.github.nrfr.pro.core.AppMeta;
+import com.github.nrfr.pro.core.DeviceEnvDetector;
+import com.github.nrfr.pro.core.LogStore;
+import com.github.nrfr.pro.core.OriginBackupStore;
+import com.github.nrfr.pro.core.SimInspector;
+import com.github.nrfr.pro.data.RegionCatalog;
+import com.github.nrfr.pro.model.SimAuditInfo;
+import com.github.nrfr.pro.model.StealthResult;
+import com.github.nrfr.pro.priv.PrivClient;
+import com.github.nrfr.pro.ui.AppleIcons;
+import com.github.nrfr.pro.ui.DeviceAdaptSheet;
+import com.github.nrfr.pro.ui.LogSheet;
+import com.github.nrfr.pro.ui.SmoothPickerSheet;
+import com.github.nrfr.pro.ui.UiKit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.lsposed.hiddenapibypass.HiddenApiBypass;
+import rikka.shizuku.Shizuku;
+
+public final class MainActivity extends Activity {
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+
+    private UiKit.Palette pal;
+    private boolean busy = false;
+    private boolean shizukuBinderReady = false;
+    private boolean shizukuGranted = false;
+
+    private int lastInsetTop = 0;
+    private int lastInsetBottom = 0;
+
+    private List<SimAuditInfo> sims = new ArrayList<>();
+    private int selectedSlotIndex = -1;
+
+    // 当前编辑中的掩埋目标
+    private String draftIso = "JP";
+    private String draftCarrier = "NTT docomo";
+    private String draftShortName = "docomo";
+    private String draftMccMnc = "44010";
+    private boolean deepStealthMode = true;
+    private boolean advancedExpanded = false;
+    private boolean syncingInputs = false;
+
+    // 关键 UI 引用
+    private FrameLayout rootLayout;
+    private LinearLayout topNavWrap;
+    private Drawable navBgDrawable;
+    private LinearLayout topNavBar;
+    private TextView navInlineTitleTv;
+    private LinearLayout largeTitleRow;
+
+    private ScrollView mainScrollView;
+    private LinearLayout scrollContent;
+
+    private FrameLayout bannerWrap;
+    private LinearLayout bannerCard;
+    private ImageView bannerIconIv;
+    private TextView bannerTitleTv;
+    private TextView bannerSubTv;
+    private TextView bannerDetailBtn;
+    private StealthResult lastResult;
+
+    private LinearLayout shizukuCard;
+    private View shizukuDot;
+    private TextView shizukuTitleTv;
+    private TextView shizukuSubTv;
+    private TextView shizukuActionBtn;
+    private TextView shizukuReadyTag;
+
+    private FrameLayout simTabsContainer;
+    private LinearLayout radarCard;
+    private UiKit.StealthRingView stealthRingView;
+    private TextView radarHeaderFlagTv;
+    private TextView radarHeaderTitleTv;
+    private TextView radarHeaderMetaTv;
+    private TextView radarScoreBadgeTv;
+    private LinearLayout radarGridContainer;
+    private TextView radarHintTv;
+
+    private TextView regionFlagBadgeTv;
+    private TextView regionSubTv;
+    private TextView regionTrailingTv;
+    private TextView carrierSubTv;
+    private TextView carrierTrailingTv;
+    private UiKit.AppleSwitchView deepModeSwitch;
+    private TextView deepModeDescTv;
+    private ImageView advChevronIv;
+    private LinearLayout advPanel;
+    private EditText customIsoEt;
+    private EditText customCarrierEt;
+    private EditText customMccMncEt;
+
+    private FrameLayout bottomDockWrap;
+    private LinearLayout resetBtn;
+    private LinearLayout applyBtn;
+    private ImageView applyCheckIv;
+    private ProgressBar applySpinner;
+    private TextView applyBtnTv;
+
+    private final Shizuku.OnBinderReceivedListener binderReceivedListener = new Shizuku.OnBinderReceivedListener() {
+        @Override
+        public void onBinderReceived() {
+            LogStore.info("Shizuku Binder 已连接");
+            refreshAllState();
+        }
+    };
+
+    private final Shizuku.OnBinderDeadListener binderDeadListener = new Shizuku.OnBinderDeadListener() {
+        @Override
+        public void onBinderDead() {
+            LogStore.warn("Shizuku Binder 已断开");
+            refreshAllState();
+        }
+    };
+
+    private final Shizuku.OnRequestPermissionResultListener permissionResultListener = new Shizuku.OnRequestPermissionResultListener() {
+        @Override
+        public void onRequestPermissionResult(int requestCode, int grantResult) {
+            boolean ok = grantResult == 0;
+            LogStore.info("Shizuku 授权结果: " + (ok ? "已同意" : "已拒绝"));
+            if (!ok) {
+                showBanner(false, false, "需要 Shizuku 权限", "请允许 " + AppMeta.APP_NAME + " 使用 Shizuku 以覆写 SIM 配置", null);
+            }
+            refreshAllState();
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        LogStore.init(this);
+        try {
+            HiddenApiBypass.addHiddenApiExemptions("L", "I");
+        } catch (Throwable t) {
+            LogStore.warn("HiddenApiBypass 初始化异常: " + t.getMessage());
+        }
+
+        DeviceEnvDetector.DeviceProfile dev = DeviceEnvDetector.refresh(this);
+        pal = UiKit.palette(this);
+        deepStealthMode = OriginBackupStore.isDeepStealthEnabled(this);
+
+        LogStore.info("设备识别: " + dev.marketModel + " | " + dev.osDisplayName
+                + " | " + dev.getAndroidLabel() + " | 视觉适配: " + pal.activeStyleName);
+
+        buildUi();
+        UiKit.setupAdaptiveEdgeToEdge(getWindow(), pal);
+
+        Shizuku.addBinderReceivedListenerSticky(binderReceivedListener);
+        Shizuku.addBinderDeadListener(binderDeadListener);
+        Shizuku.addRequestPermissionResultListener(permissionResultListener);
+
+        refreshAllState();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        rebuildForThemeChange();
+    }
+
+    private void rebuildForThemeChange() {
+        DeviceEnvDetector.refresh(this);
+        pal = UiKit.palette(this);
+        buildUi();
+        UiKit.setupAdaptiveEdgeToEdge(getWindow(), pal);
+        renderShizukuCard();
+        renderSimTabs();
+        renderRadarCard();
+        syncDraftViews();
+        updateActionButtonsState();
+        if (rootLayout != null) {
+            rootLayout.setAlpha(0.86f);
+            rootLayout.animate().alpha(1f).setDuration(220).start();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshAllState();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        Shizuku.removeBinderReceivedListener(binderReceivedListener);
+        Shizuku.removeBinderDeadListener(binderDeadListener);
+        Shizuku.removeRequestPermissionResultListener(permissionResultListener);
+        worker.shutdownNow();
+    }
+
+    private void buildUi() {
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackground(UiKit.ambientCanvasBackground(pal));
+
+        // ---------------------------------------------------------------------
+        // Layer 1: 主滚动内容层（Apple HIG: Content scrolls cleanly under translucent bars）
+        // ---------------------------------------------------------------------
+        mainScrollView = new ScrollView(this);
+        mainScrollView.setVerticalScrollBarEnabled(false);
+        mainScrollView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+        mainScrollView.setClipToPadding(false);
+
+        FrameLayout centerWrap = new FrameLayout(this);
+        scrollContent = new LinearLayout(this);
+        scrollContent.setOrientation(LinearLayout.VERTICAL);
+
+        int maxW = pal.maxContentWidthDp > 0 ? dp(pal.maxContentWidthDp) : ViewGroup.LayoutParams.MATCH_PARENT;
+        FrameLayout.LayoutParams scLp = new FrameLayout.LayoutParams(
+                maxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL);
+        centerWrap.addView(scrollContent, scLp);
+        mainScrollView.addView(centerWrap, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 1.1 Apple Large Title 头部区 + 自动识别系统适配胶囊
+        buildLargeTitleHeader(scrollContent);
+
+        // 1.2 Shizuku 状态胶囊卡
+        buildShizukuCard(scrollContent);
+
+        // 1.3 SIM 分段控制器容器（单卡自动精简，双卡呈现 iOS 滑块分段器）
+        simTabsContainer = new FrameLayout(this);
+        LinearLayout.LayoutParams tabsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tabsLp.topMargin = dp(14);
+        scrollContent.addView(simTabsContainer, tabsLp);
+
+        // 1.4 Hero SIM 隐蔽度仪表盘卡片
+        buildRadarCard(scrollContent);
+
+        // 1.5 Apple Inset Grouped 掩埋目标配置分组
+        buildConfigSection(scrollContent);
+
+        // 1.6 Apple Inset Grouped 设备识别与系统适配分组
+        buildDeviceSection(scrollContent);
+
+        rootLayout.addView(mainScrollView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // ---------------------------------------------------------------------
+        // Layer 2: 悬浮毛玻璃顶部导航栏（滚动自动渐显 Inline Title + 0.5dp 发丝线）
+        // ---------------------------------------------------------------------
+        buildFloatingTopNav();
+
+        // ---------------------------------------------------------------------
+        // Layer 3: Apple 悬浮灵动通知胶囊（成功 / 警告 / 失败弹性滑入）
+        // ---------------------------------------------------------------------
+        buildFloatingBanner();
+
+        // ---------------------------------------------------------------------
+        // Layer 4: 悬浮液态玻璃底部操作舱 (Liquid Glass Action Dock)
+        // ---------------------------------------------------------------------
+        buildFloatingBottomDock();
+
+        // 滚动联动：iOS 26 顶部 8 段余弦渐变雾化（无生硬横切线）+ Large Title 与 Inline Title 无重叠交替
+        mainScrollView.setOnScrollChangeListener(new View.OnScrollChangeListener() {
+            @Override
+            public void onScrollChange(View v, int scrollX, int scrollY, int oldScrollX, int oldScrollY) {
+                float barP = Math.max(0f, Math.min(1f, (scrollY - dp(6)) / (float) dp(32)));
+                if (navBgDrawable != null) {
+                    navBgDrawable.setAlpha(Math.round(barP * 255f));
+                }
+
+                // Large Title 先渐隐，Inline Title 后渐显，彻底杜绝两个 NRFR 重叠
+                float largeFade = 1f - Math.max(0f, Math.min(1f, (scrollY - dp(24)) / (float) dp(42)));
+                if (largeTitleRow != null) {
+                    largeTitleRow.setAlpha(largeFade);
+                }
+                float inlineP = Math.max(0f, Math.min(1f, (scrollY - dp(58)) / (float) dp(28)));
+                if (navInlineTitleTv != null) {
+                    navInlineTitleTv.setAlpha(inlineP);
+                    navInlineTitleTv.setTranslationY((1f - inlineP) * dp(6));
+                }
+            }
+        });
+
+        // 全版本安全区 Insets 适配 (Android 8 ~ Android 17 + 挖孔屏 + 手势小白条)
+        applyInsetsPadding();
+        rootLayout.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Insets bars = insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    lastInsetTop = bars.top;
+                    lastInsetBottom = bars.bottom;
+                } else {
+                    lastInsetTop = insets.getSystemWindowInsetTop();
+                    lastInsetBottom = insets.getSystemWindowInsetBottom();
+                }
+                applyInsetsPadding();
+                return insets;
+            }
+        });
+
+        setContentView(rootLayout);
+        rootLayout.requestApplyInsets();
+    }
+
+    private void applyInsetsPadding() {
+        int padH = dp(pal.pagePaddingDp);
+        if (topNavBar != null) {
+            topNavBar.setPadding(padH, lastInsetTop + dp(8), padH, dp(6));
+        }
+        if (scrollContent != null) {
+            int topClear = lastInsetTop + dp(56 + pal.headerExtraTopDp);
+            int botClear = lastInsetBottom + dp(112);
+            scrollContent.setPadding(padH, topClear, padH, botClear);
+        }
+        if (bannerWrap != null) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bannerWrap.getLayoutParams();
+            if (lp != null) {
+                lp.topMargin = lastInsetTop + dp(56);
+                bannerWrap.setLayoutParams(lp);
+            }
+        }
+        if (bottomDockWrap != null) {
+            bottomDockWrap.setPadding(padH, dp(18), padH, lastInsetBottom + dp(14));
+        }
+    }
+
+    private void buildFloatingTopNav() {
+        topNavWrap = new LinearLayout(this);
+        topNavWrap.setOrientation(LinearLayout.VERTICAL);
+
+        // 8 段余弦渐变雾化顶栏背景（无硬边、无横切线，状态栏 100% 洁净不透底）
+        navBgDrawable = UiKit.topProgressiveScrim(pal);
+        navBgDrawable.setAlpha(0);
+        topNavWrap.setBackground(navBgDrawable);
+
+        topNavBar = new LinearLayout(this);
+        topNavBar.setOrientation(LinearLayout.HORIZONTAL);
+        topNavBar.setGravity(Gravity.CENTER_VERTICAL);
+
+        navInlineTitleTv = new TextView(this);
+        navInlineTitleTv.setText(AppMeta.APP_NAME);
+        navInlineTitleTv.setTextSize(18f);
+        navInlineTitleTv.setTypeface(UiKit.boldTypeface(700));
+        navInlineTitleTv.setTextColor(pal.textPrimary);
+        navInlineTitleTv.setAlpha(0f);
+        topNavBar.addView(navInlineTitleTv, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 顶部 3 枚极简液态玻璃圆形矢量图标按钮（外观与适配 / 日志 / 刷新）
+        topNavBar.addView(makeGlassIconBtn(AppleIcons.Kind.SPARKLE_THEME, pal.accentText, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                openDeviceAdaptSheet();
+            }
+        }));
+        topNavBar.addView(makeGlassIconBtn(AppleIcons.Kind.DOC_LOG, pal.textPrimary, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                LogSheet.showLogs(MainActivity.this);
+            }
+        }));
+        topNavBar.addView(makeGlassIconBtn(AppleIcons.Kind.REFRESH, pal.textPrimary, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                v.animate().rotationBy(360f).setDuration(420)
+                        .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
+                refreshAllState();
+                showBanner(true, false, "已重新扫描 SIM 信号", "系统最新 Telephony 身份参数已同步", null);
+            }
+        }));
+
+        topNavWrap.addView(topNavBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 38dp 无感羽化渐变过渡尾区（纯视觉层，不拦截点击触摸事件）
+        View featherTail = new View(this);
+        topNavWrap.addView(featherTail, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
+
+        rootLayout.addView(topNavWrap, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+    }
+
+    private FrameLayout makeGlassIconBtn(AppleIcons.Kind kind, int iconColor, View.OnClickListener l) {
+        int sz = dp(36);
+        FrameLayout btn = new FrameLayout(this);
+        btn.setBackground(UiKit.rippleRoundRect(
+                this,
+                pal.surfaceGlass,
+                pal.ripple,
+                18,
+                pal.dark ? 0x26FFFFFF : 0x12000000,
+                0.65f));
+        UiKit.applySoftElevation(btn, this, pal, pal.dark ? 1f : 2.5f);
+
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(AppleIcons.make(this, kind, iconColor, 17.5f, 1.85f));
+        btn.addView(iv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+        lp.leftMargin = dp(8);
+        btn.setLayoutParams(lp);
+        UiKit.attachPressBounce(btn, 0.90f);
+        btn.setOnClickListener(l);
+        return btn;
+    }
+
+    private void buildLargeTitleHeader(LinearLayout parent) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(2), dp(4), dp(2), dp(14));
+
+        // 自动识别系统状态微胶囊（点击直达设备与界面适配）
+        LinearLayout osPill = new LinearLayout(this);
+        osPill.setOrientation(LinearLayout.HORIZONTAL);
+        osPill.setGravity(Gravity.CENTER_VERTICAL);
+        osPill.setPadding(dp(10), dp(5), dp(10), dp(5));
+        osPill.setBackground(UiKit.rippleRoundRect(
+                this, pal.accentSoft, pal.ripple, 999,
+                UiKit.withAlpha(pal.accent, pal.dark ? 0x45 : 0x28), 0.6f));
+
+        View dot = new View(this);
+        dot.setBackground(UiKit.circle(pal.accent));
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(6.5f), dp(6.5f));
+        dLp.rightMargin = dp(6.5f);
+        osPill.addView(dot, dLp);
+
+        TextView osTv = new TextView(this);
+        osTv.setText(pal.device.getShortBadgeText() + " · " + pal.activeStyleName);
+        osTv.setTextSize(11.5f);
+        osTv.setSingleLine(true);
+        osTv.setEllipsize(TextUtils.TruncateAt.END);
+        osTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        osTv.setTextColor(pal.accentText);
+        osPill.addView(osTv);
+
+        ImageView arrowIv = new ImageView(this);
+        arrowIv.setImageDrawable(AppleIcons.make(this, AppleIcons.Kind.CHEVRON_DOWN, pal.accentText, 12.5f, 2.0f));
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(dp(13), dp(13));
+        aLp.leftMargin = dp(4);
+        osPill.addView(arrowIv, aLp);
+
+        UiKit.attachPressBounce(osPill, 0.95f);
+        osPill.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                openDeviceAdaptSheet();
+            }
+        });
+        box.addView(osPill, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Apple 34sp Large Title
+        largeTitleRow = new LinearLayout(this);
+        largeTitleRow.setOrientation(LinearLayout.HORIZONTAL);
+        largeTitleRow.setGravity(Gravity.BOTTOM);
+        LinearLayout.LayoutParams tlLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlLp.topMargin = dp(8);
+
+        TextView largeTitle = new TextView(this);
+        largeTitle.setText(AppMeta.APP_NAME);
+        largeTitle.setTextSize(32f);
+        largeTitle.setLetterSpacing(-0.028f);
+        largeTitle.setTypeface(UiKit.boldTypeface(750));
+        largeTitle.setTextColor(pal.textPrimary);
+        largeTitleRow.addView(largeTitle);
+
+        TextView verTag = new TextView(this);
+        verTag.setText("v" + AppMeta.VERSION_NAME);
+        verTag.setTextSize(11.5f);
+        verTag.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        verTag.setTextColor(pal.textHint);
+        LinearLayout.LayoutParams vtLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vtLp.leftMargin = dp(8);
+        vtLp.bottomMargin = dp(6);
+        largeTitleRow.addView(verTag, vtLp);
+        box.addView(largeTitleRow, tlLp);
+
+        TextView subTitle = new TextView(this);
+        subTitle.setText("无痕 SIM 运营商与区域身份管理 · 抖音 " + AppMeta.DOUYIN_ID);
+        subTitle.setTextSize(13.5f);
+        subTitle.setTextColor(pal.textSecondary);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = dp(2);
+        box.addView(subTitle, stLp);
+
+        parent.addView(box);
+    }
+
+    private void buildFloatingBanner() {
+        bannerWrap = new FrameLayout(this);
+        bannerWrap.setVisibility(View.GONE);
+        int padH = dp(pal.pagePaddingDp);
+        bannerWrap.setPadding(padH, 0, padH, 0);
+
+        bannerCard = new LinearLayout(this);
+        bannerCard.setOrientation(LinearLayout.HORIZONTAL);
+        bannerCard.setGravity(Gravity.CENTER_VERTICAL);
+        bannerCard.setPadding(dp(14), dp(12), dp(12), dp(12));
+        UiKit.applySoftElevation(bannerCard, this, pal, 14f);
+
+        bannerIconIv = new ImageView(this);
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        icLp.rightMargin = dp(11);
+        bannerCard.addView(bannerIconIv, icLp);
+
+        LinearLayout bnTexts = new LinearLayout(this);
+        bnTexts.setOrientation(LinearLayout.VERTICAL);
+        bannerTitleTv = new TextView(this);
+        bannerTitleTv.setTextSize(14f);
+        bannerTitleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        bnTexts.addView(bannerTitleTv);
+
+        bannerSubTv = new TextView(this);
+        bannerSubTv.setTextSize(12f);
+        bannerSubTv.setMaxLines(2);
+        bannerSubTv.setEllipsize(TextUtils.TruncateAt.END);
+        bnTexts.addView(bannerSubTv);
+        bannerCard.addView(bnTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        bannerDetailBtn = new TextView(this);
+        bannerDetailBtn.setText("详情");
+        bannerDetailBtn.setTextSize(12f);
+        bannerDetailBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        bannerDetailBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
+        bannerDetailBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (lastResult != null && !lastResult.detailReport.isEmpty()) {
+                    LogSheet.showDetailDialog(MainActivity.this, lastResult.title, lastResult.detailReport, lastResult.ok, lastResult.partial);
+                } else {
+                    LogSheet.showLogs(MainActivity.this);
+                }
+            }
+        });
+        LinearLayout.LayoutParams dbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dbLp.leftMargin = dp(6);
+        bannerCard.addView(bannerDetailBtn, dbLp);
+
+        FrameLayout bnClose = new FrameLayout(this);
+        int clSz = dp(28);
+        ImageView closeIv = new ImageView(this);
+        closeIv.setImageDrawable(AppleIcons.make(this, AppleIcons.Kind.CLOSE, pal.textHint, 13.5f, 2.0f));
+        bnClose.addView(closeIv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        bnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { hideBanner(); }
+        });
+        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(clSz, clSz);
+        clLp.leftMargin = dp(4);
+        bannerCard.addView(bnClose, clLp);
+
+        int maxW = pal.maxContentWidthDp > 0 ? dp(pal.maxContentWidthDp) : ViewGroup.LayoutParams.MATCH_PARENT;
+        bannerWrap.addView(bannerCard, new FrameLayout.LayoutParams(
+                maxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+
+        FrameLayout.LayoutParams wrapLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        rootLayout.addView(bannerWrap, wrapLp);
+    }
+
+    private void buildShizukuCard(LinearLayout parent) {
+        shizukuCard = new LinearLayout(this);
+        shizukuCard.setOrientation(LinearLayout.HORIZONTAL);
+        shizukuCard.setGravity(Gravity.CENTER_VERTICAL);
+        shizukuCard.setPadding(dp(15), dp(12), dp(14), dp(12));
+        shizukuCard.setBackground(UiKit.appleCard(this, pal));
+        UiKit.applySoftElevation(shizukuCard, this, pal, pal.dark ? 0f : 1.5f);
+
+        shizukuDot = new View(this);
+        shizukuDot.setBackground(UiKit.circle(pal.warn));
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(9), dp(9));
+        dLp.rightMargin = dp(12);
+        shizukuCard.addView(shizukuDot, dLp);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        shizukuTitleTv = new TextView(this);
+        shizukuTitleTv.setText("正在检测 Shizuku…");
+        shizukuTitleTv.setTextSize(14f);
+        shizukuTitleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        shizukuTitleTv.setTextColor(pal.textPrimary);
+        texts.addView(shizukuTitleTv);
+
+        shizukuSubTv = new TextView(this);
+        shizukuSubTv.setText("免重启 Shell 提权通道");
+        shizukuSubTv.setTextSize(12f);
+        shizukuSubTv.setTextColor(pal.textSecondary);
+        texts.addView(shizukuSubTv);
+        shizukuCard.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        shizukuReadyTag = new TextView(this);
+        shizukuReadyTag.setText("已就绪");
+        shizukuReadyTag.setTextSize(11.5f);
+        shizukuReadyTag.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        shizukuReadyTag.setTextColor(pal.ok);
+        shizukuReadyTag.setPadding(dp(10), dp(4.5f), dp(10), dp(4.5f));
+        shizukuReadyTag.setBackground(UiKit.roundRect(this, pal.okSoft, 999, 0, 0));
+        shizukuReadyTag.setVisibility(View.GONE);
+        shizukuCard.addView(shizukuReadyTag);
+
+        shizukuActionBtn = new TextView(this);
+        shizukuActionBtn.setText("授权");
+        shizukuActionBtn.setTextSize(12.5f);
+        shizukuActionBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        shizukuActionBtn.setTextColor(0xFFFFFFFF);
+        shizukuActionBtn.setPadding(dp(14), dp(6.5f), dp(14), dp(6.5f));
+        shizukuActionBtn.setBackground(UiKit.rippleRoundRect(this, pal.accent, 0x33FFFFFF, 999, 0, 0));
+        shizukuActionBtn.setVisibility(View.GONE);
+        UiKit.attachPressBounce(shizukuActionBtn, 0.94f);
+        shizukuActionBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    if (Shizuku.pingBinder()) {
+                        Shizuku.requestPermission(1001);
+                    } else {
+                        showBanner(false, false, "未检测到 Shizuku 服务", "请先打开 Shizuku 并启动无线调试，再点右上角刷新", null);
+                    }
+                } catch (Throwable t) {
+                    LogStore.err("申请 Shizuku 权限失败", t);
+                }
+            }
+        });
+        shizukuCard.addView(shizukuActionBtn);
+
+        parent.addView(shizukuCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void buildRadarCard(LinearLayout parent) {
+        radarCard = new LinearLayout(this);
+        radarCard.setOrientation(LinearLayout.VERTICAL);
+        radarCard.setPadding(dp(18), dp(18), dp(18), dp(16));
+        radarCard.setBackground(UiKit.appleCard(this, pal));
+        UiKit.applySoftElevation(radarCard, this, pal, pal.dark ? 0f : 2.5f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+
+        // Hero 顶部：左侧苹果环形隐蔽仪表盘 + 右侧 SIM 核心身份
+        LinearLayout heroRow = new LinearLayout(this);
+        heroRow.setOrientation(LinearLayout.HORIZONTAL);
+        heroRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        stealthRingView = new UiKit.StealthRingView(this, pal);
+        LinearLayout.LayoutParams ringLp = new LinearLayout.LayoutParams(dp(68), dp(68));
+        ringLp.rightMargin = dp(16);
+        heroRow.addView(stealthRingView, ringLp);
+
+        LinearLayout heroInfo = new LinearLayout(this);
+        heroInfo.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout nameLine = new LinearLayout(this);
+        nameLine.setOrientation(LinearLayout.HORIZONTAL);
+        nameLine.setGravity(Gravity.CENTER_VERTICAL);
+
+        radarHeaderFlagTv = new TextView(this);
+        radarHeaderFlagTv.setText("\uD83C\uDF10");
+        radarHeaderFlagTv.setTextSize(21f);
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fLp.rightMargin = dp(7);
+        nameLine.addView(radarHeaderFlagTv, fLp);
+
+        radarHeaderTitleTv = new TextView(this);
+        radarHeaderTitleTv.setText("正在扫描 SIM…");
+        radarHeaderTitleTv.setTextSize(18.5f);
+        radarHeaderTitleTv.setSingleLine(true);
+        radarHeaderTitleTv.setEllipsize(TextUtils.TruncateAt.END);
+        radarHeaderTitleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        radarHeaderTitleTv.setTextColor(pal.textPrimary);
+        nameLine.addView(radarHeaderTitleTv, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        heroInfo.addView(nameLine);
+
+        radarHeaderMetaTv = new TextView(this);
+        radarHeaderMetaTv.setText("实时读取系统 Telephony 参数");
+        radarHeaderMetaTv.setTextSize(12.5f);
+        radarHeaderMetaTv.setSingleLine(true);
+        radarHeaderMetaTv.setEllipsize(TextUtils.TruncateAt.END);
+        radarHeaderMetaTv.setTextColor(pal.textSecondary);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mLp.topMargin = dp(3);
+        heroInfo.addView(radarHeaderMetaTv, mLp);
+
+        radarScoreBadgeTv = new TextView(this);
+        radarScoreBadgeTv.setText("检测中");
+        radarScoreBadgeTv.setTextSize(11.5f);
+        radarScoreBadgeTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        radarScoreBadgeTv.setPadding(dp(10), dp(3.5f), dp(10), dp(3.5f));
+        radarScoreBadgeTv.setBackground(UiKit.roundRect(this, pal.surfaceAlt, 999, 0, 0));
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.topMargin = dp(7);
+        heroInfo.addView(radarScoreBadgeTv, bLp);
+
+        heroRow.addView(heroInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        radarCard.addView(heroRow);
+
+        // 极细发丝分隔
+        View div = UiKit.makeHairline(this, pal, 0);
+        LinearLayout.LayoutParams dvLp = (LinearLayout.LayoutParams) div.getLayoutParams();
+        dvLp.topMargin = dp(15);
+        dvLp.bottomMargin = dp(13);
+        radarCard.addView(div);
+
+        // 8 项实时信号 Apple 内嵌柔和瓷砖网格
+        radarGridContainer = new LinearLayout(this);
+        radarGridContainer.setOrientation(LinearLayout.VERTICAL);
+        radarCard.addView(radarGridContainer);
+
+        parent.addView(radarCard, lp);
+
+        // iOS Section Footer 风格：基站边界温和注释放在卡片外侧下方，界面更清爽！
+        radarHintTv = new TextView(this);
+        radarHintTv.setTextSize(12f);
+        radarHintTv.setTextColor(pal.textHint);
+        radarHintTv.setLineSpacing(dp(2.5f), 1f);
+        radarHintTv.setPadding(dp(12), dp(8), dp(12), dp(2));
+        radarHintTv.setVisibility(View.GONE);
+        parent.addView(radarHintTv);
+    }
+
+    private void buildConfigSection(LinearLayout parent) {
+        parent.addView(makeSectionHeader("掩埋配置", 18));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(UiKit.appleCard(this, pal));
+        UiKit.applySoftElevation(card, this, pal, pal.dark ? 0f : 2.0f);
+
+        // 行 1：国家 / 地区
+        LinearLayout row1 = makeGroupedRow(pal.cardRadiusDp, 0f, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                SmoothPickerSheet.showRegionPicker(MainActivity.this, draftIso, new SmoothPickerSheet.OnRegionPicked() {
+                    @Override
+                    public void onPicked(RegionCatalog.RegionItem region) {
+                        draftIso = region.code;
+                        RegionCatalog.CarrierItem defC = RegionCatalog.getDefaultCarrierForRegion(region.code);
+                        if (defC != null) {
+                            draftCarrier = defC.spn;
+                            draftShortName = defC.shortName;
+                            draftMccMnc = defC.mccMnc;
+                        }
+                        syncDraftViews();
+                    }
+                });
+            }
+        });
+
+        regionFlagBadgeTv = new TextView(this);
+        regionFlagBadgeTv.setTextSize(19f);
+        regionFlagBadgeTv.setGravity(Gravity.CENTER);
+        regionFlagBadgeTv.setBackground(UiKit.roundRect(this, pal.surfaceAlt, 9, 0, 0));
+        LinearLayout.LayoutParams rfLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        rfLp.rightMargin = dp(13);
+        row1.addView(regionFlagBadgeTv, rfLp);
+
+        LinearLayout r1Texts = makeRowTextPair("国家 / 地区", "");
+        regionSubTv = (TextView) r1Texts.findViewWithTag("sub");
+        row1.addView(r1Texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        regionTrailingTv = makeTrailingValue();
+        row1.addView(regionTrailingTv);
+        row1.addView(makeChevronRight());
+        card.addView(row1);
+
+        card.addView(UiKit.makeHairline(this, pal, 62));
+
+        // 行 2：目标运营商
+        LinearLayout row2 = makeGroupedRow(0f, 0f, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                SmoothPickerSheet.showCarrierPicker(MainActivity.this, draftIso, draftCarrier, new SmoothPickerSheet.OnCarrierPicked() {
+                    @Override
+                    public void onPicked(RegionCatalog.CarrierItem carrier) {
+                        draftCarrier = carrier.spn;
+                        draftShortName = carrier.shortName;
+                        draftMccMnc = carrier.mccMnc;
+                        if (draftIso.isEmpty()) {
+                            draftIso = carrier.regionCode;
+                        }
+                        syncDraftViews();
+                    }
+                });
+            }
+        });
+        FrameLayout sigBadge = AppleIcons.squircleBadge(this, pal.accent, AppleIcons.Kind.SIGNAL, 0xFFFFFFFF, 34, 9);
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        sbLp.rightMargin = dp(13);
+        row2.addView(sigBadge, sbLp);
+
+        LinearLayout r2Texts = makeRowTextPair("目标运营商", "");
+        carrierSubTv = (TextView) r2Texts.findViewWithTag("sub");
+        row2.addView(r2Texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        carrierTrailingTv = makeTrailingValue();
+        row2.addView(carrierTrailingTv);
+        row2.addView(makeChevronRight());
+        card.addView(row2);
+
+        card.addView(UiKit.makeHairline(this, pal, 62));
+
+        // 行 3：深度无痕模式（自绘 Apple iOS 物理弹簧开关！）
+        LinearLayout row3 = makeGroupedRow(0f, 0f, null);
+        FrameLayout shieldBadge = AppleIcons.squircleBadge(this, pal.ok, AppleIcons.Kind.SHIELD, 0xFFFFFFFF, 34, 9);
+        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        shLp.rightMargin = dp(13);
+        row3.addView(shieldBadge, shLp);
+
+        LinearLayout r3Texts = makeRowTextPair("深度无痕模式", "同步覆写 MCC/MNC 与 CarrierId");
+        row3.addView(r3Texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        deepModeSwitch = new UiKit.AppleSwitchView(this, pal);
+        deepModeSwitch.setChecked(deepStealthMode, false);
+        deepModeSwitch.setOnCheckedChangeListener(new UiKit.AppleSwitchView.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(UiKit.AppleSwitchView view, boolean isChecked) {
+                deepStealthMode = isChecked;
+                OriginBackupStore.setDeepStealthEnabled(MainActivity.this, isChecked);
+                updateDeepModeDesc();
+            }
+        });
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.leftMargin = dp(8);
+        row3.addView(deepModeSwitch, swLp);
+        card.addView(row3);
+
+        card.addView(UiKit.makeHairline(this, pal, 62));
+
+        // 行 4：高级自定义参数（可平滑折叠展开）
+        LinearLayout row4 = makeGroupedRow(0f, pal.cardRadiusDp, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                advancedExpanded = !advancedExpanded;
+                advChevronIv.animate().rotation(advancedExpanded ? 90f : 0f).setDuration(220)
+                        .setInterpolator(new DecelerateInterpolator()).start();
+                if (advancedExpanded) {
+                    advPanel.setVisibility(View.VISIBLE);
+                    advPanel.setAlpha(0f);
+                    advPanel.setTranslationY(-dp(6));
+                    advPanel.animate().alpha(1f).translationY(0f).setDuration(240)
+                            .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
+                } else {
+                    advPanel.setVisibility(View.GONE);
+                }
+            }
+        });
+        FrameLayout sliderBadge = AppleIcons.squircleBadge(this, 0xFF5856D6, AppleIcons.Kind.SLIDERS, 0xFFFFFFFF, 34, 9);
+        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        slLp.rightMargin = dp(13);
+        row4.addView(sliderBadge, slLp);
+
+        LinearLayout r4Texts = makeRowTextPair("自定义参数", "手动微调 ISO / 运营商名 / MCC+MNC");
+        row4.addView(r4Texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        advChevronIv = makeChevronRight();
+        advChevronIv.setRotation(advancedExpanded ? 90f : 0f);
+        row4.addView(advChevronIv);
+        card.addView(row4);
+
+        // 内联自定义参数折叠区
+        advPanel = new LinearLayout(this);
+        advPanel.setOrientation(LinearLayout.VERTICAL);
+        advPanel.setPadding(dp(16), dp(2), dp(16), dp(14));
+        advPanel.setVisibility(advancedExpanded ? View.VISIBLE : View.GONE);
+
+        advPanel.addView(UiKit.makeHairline(this, pal, 0));
+
+        customIsoEt = makeAppleInputRow(advPanel, "国家码 ISO", "如 JP / US / GB", 2);
+        customCarrierEt = makeAppleInputRow(advPanel, "运营商 SPN", "如 NTT docomo", 32);
+        customMccMncEt = makeAppleInputRow(advPanel, "MCC + MNC", "5~6 位数字，如 44010", 6);
+
+        customIsoEt.addTextChangedListener(new SimpleWatcher() {
+            @Override
+            public void onChanged(String text) {
+                if (syncingInputs) return;
+                draftIso = text.trim().toUpperCase(Locale.ROOT);
+                updateSelectorLabelsOnly();
+            }
+        });
+        customCarrierEt.addTextChangedListener(new SimpleWatcher() {
+            @Override
+            public void onChanged(String text) {
+                if (syncingInputs) return;
+                draftCarrier = text.trim();
+                draftShortName = draftCarrier;
+                updateSelectorLabelsOnly();
+            }
+        });
+        customMccMncEt.addTextChangedListener(new SimpleWatcher() {
+            @Override
+            public void onChanged(String text) {
+                if (syncingInputs) return;
+                draftMccMnc = text.trim();
+                updateSelectorLabelsOnly();
+            }
+        });
+
+        card.addView(advPanel);
+        parent.addView(card);
+
+        // iOS Section Footer（动态随开关更新说明）
+        deepModeDescTv = new TextView(this);
+        deepModeDescTv.setTextSize(12f);
+        deepModeDescTv.setTextColor(pal.textHint);
+        deepModeDescTv.setLineSpacing(dp(2.5f), 1f);
+        deepModeDescTv.setPadding(dp(12), dp(8), dp(12), dp(2));
+        parent.addView(deepModeDescTv);
+
+        updateDeepModeDesc();
+        syncDraftViews();
+    }
+
+    private void buildDeviceSection(LinearLayout parent) {
+        parent.addView(makeSectionHeader("系统与关于", 16));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(UiKit.appleCard(this, pal));
+        UiKit.applySoftElevation(card, this, pal, pal.dark ? 0f : 2.0f);
+
+        // 行 1：设备自动识别与系统 UI 适配
+        LinearLayout devRow = makeGroupedRow(pal.cardRadiusDp, 0f, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                openDeviceAdaptSheet();
+            }
+        });
+        FrameLayout phoneBadge = AppleIcons.squircleBadge(this, pal.accent, AppleIcons.Kind.PHONE, 0xFFFFFFFF, 34, 9);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        pbLp.rightMargin = dp(13);
+        devRow.addView(phoneBadge, pbLp);
+
+        String devTitle = pal.device.osDisplayName + " · Android " + pal.device.androidRelease;
+        String devSub = pal.device.marketModel + " · " + pal.activeStyleName + " · API " + pal.device.sdkInt;
+        LinearLayout devTexts = makeRowTextPair(devTitle, devSub);
+        devRow.addView(devTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView switchTag = new TextView(this);
+        switchTag.setText("适配");
+        switchTag.setTextSize(13.5f);
+        switchTag.setTextColor(pal.accentText);
+        switchTag.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        devRow.addView(switchTag);
+        devRow.addView(makeChevronRight());
+        card.addView(devRow);
+
+        card.addView(UiKit.makeHairline(this, pal, 62));
+
+        // 行 2：GitHub 开源仓库 (NRFR Pro)
+        LinearLayout repoRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                openExternalUrl(AppMeta.GITHUB_REPO_URL);
+            }
+        });
+        repoRow.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                copyTextWithBanner("已复制仓库链接", AppMeta.GITHUB_REPO_URL, "NRFR Pro GitHub");
+                return true;
+            }
+        });
+        FrameLayout repoBadge = AppleIcons.squircleBadge(this, pal.dark ? 0xFF2D2F38 : 0xFF1D1D1F,
+                AppleIcons.Kind.REPO_LINK, 0xFFFFFFFF, 34, 9);
+        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        rpLp.rightMargin = dp(13);
+        repoRow.addView(repoBadge, rpLp);
+
+        LinearLayout repoTexts = makeRowTextPair("开源仓库 · " + AppMeta.GITHUB_REPO_NAME, AppMeta.GITHUB_REPO_SHORT);
+        repoRow.addView(repoTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView openTag = new TextView(this);
+        openTag.setText("GitHub");
+        openTag.setTextSize(13f);
+        openTag.setTextColor(pal.accentText);
+        openTag.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        repoRow.addView(openTag);
+        repoRow.addView(makeChevronRight());
+        card.addView(repoRow);
+
+        card.addView(UiKit.makeHairline(this, pal, 62));
+
+        // 行 3：作者抖音号 (KeYanken)
+        LinearLayout douyinRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                copyTextWithBanner("已复制抖音号 " + AppMeta.DOUYIN_ID,
+                        "打开抖音搜索「" + AppMeta.DOUYIN_ID + "」即可找到作者", "Douyin ID", AppMeta.DOUYIN_ID);
+            }
+        });
+        FrameLayout dyBadge = AppleIcons.squircleBadge(this, 0xFF161823,
+                AppleIcons.Kind.DOUYIN_NOTE, 0xFFFFFFFF, 34, 9);
+        LinearLayout.LayoutParams dyLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        dyLp.rightMargin = dp(13);
+        douyinRow.addView(dyBadge, dyLp);
+
+        LinearLayout dyTexts = makeRowTextPair("作者抖音", "点击一键复制抖音号");
+        douyinRow.addView(dyTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView dyVal = new TextView(this);
+        dyVal.setText(AppMeta.DOUYIN_ID);
+        dyVal.setTextSize(13.5f);
+        dyVal.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        dyVal.setTextColor(pal.textSecondary);
+        douyinRow.addView(dyVal);
+        douyinRow.addView(makeChevronRight());
+        card.addView(douyinRow);
+
+        card.addView(UiKit.makeHairline(this, pal, 62));
+
+        // 行 4：关于 NRFR PRO
+        LinearLayout aboutRow = makeGroupedRow(0f, pal.cardRadiusDp, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                LogSheet.showAboutDialog(MainActivity.this);
+            }
+        });
+        FrameLayout infoBadge = AppleIcons.squircleBadge(this, pal.dark ? 0xFF48484D : 0xFF8E8E93,
+                AppleIcons.Kind.INFO, 0xFFFFFFFF, 34, 9);
+        LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        ibLp.rightMargin = dp(13);
+        aboutRow.addView(infoBadge, ibLp);
+
+        LinearLayout aboutTexts = makeRowTextPair("关于 " + AppMeta.APP_NAME, "v" + AppMeta.VERSION_NAME + " · " + AppMeta.PACKAGE_NAME);
+        aboutRow.addView(aboutTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        aboutRow.addView(makeChevronRight());
+        card.addView(aboutRow);
+
+        parent.addView(card);
+    }
+
+    private void openExternalUrl(String url) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Throwable t) {
+            copyTextWithBanner("已复制仓库链接", url, "NRFR Pro GitHub");
+        }
+    }
+
+    private void copyTextWithBanner(String bannerTitle, String content, String label) {
+        copyTextWithBanner(bannerTitle, content, label, content);
+    }
+
+    private void copyTextWithBanner(String bannerTitle, String bannerSub, String label, String clipboardValue) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(label, clipboardValue));
+            }
+        } catch (Throwable ignored) {}
+        showBanner(true, false, bannerTitle, bannerSub, null);
+    }
+
+    private void buildFloatingBottomDock() {
+        bottomDockWrap = new FrameLayout(this);
+        bottomDockWrap.setBackground(UiKit.bottomFadeScrim(pal));
+
+        // 液态玻璃胶囊操作坞
+        LinearLayout dock = new LinearLayout(this);
+        dock.setOrientation(LinearLayout.HORIZONTAL);
+        dock.setGravity(Gravity.CENTER_VERTICAL);
+        dock.setPadding(dp(7), dp(7), dp(7), dp(7));
+        dock.setBackground(UiKit.glassSurface(this, pal, 30));
+        UiKit.applySoftElevation(dock, this, pal, pal.dark ? 10f : 14f);
+
+        // 左：次级胶囊「还原」
+        resetBtn = new LinearLayout(this);
+        resetBtn.setOrientation(LinearLayout.HORIZONTAL);
+        resetBtn.setGravity(Gravity.CENTER);
+        resetBtn.setMinimumHeight(dp(48));
+        resetBtn.setPadding(dp(14), dp(11), dp(14), dp(11));
+        resetBtn.setBackground(UiKit.rippleRoundRect(this, pal.surfaceAlt, pal.ripple, 24, 0, 0));
+
+        ImageView undoIv = new ImageView(this);
+        undoIv.setImageDrawable(AppleIcons.make(this, AppleIcons.Kind.UNDO, pal.textPrimary, 16, 1.9f));
+        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(17), dp(17));
+        uLp.rightMargin = dp(6);
+        resetBtn.addView(undoIv, uLp);
+
+        TextView resetTv = new TextView(this);
+        resetTv.setText("还原");
+        resetTv.setTextSize(14.5f);
+        resetTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        resetTv.setTextColor(pal.textPrimary);
+        resetBtn.addView(resetTv);
+
+        UiKit.attachPressBounce(resetBtn, 0.95f);
+        resetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                confirmAndReset();
+            }
+        });
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.34f);
+        rbLp.rightMargin = dp(8);
+        dock.addView(resetBtn, rbLp);
+
+        // 右：主渐变胶囊「立即应用掩埋」
+        applyBtn = new LinearLayout(this);
+        applyBtn.setOrientation(LinearLayout.HORIZONTAL);
+        applyBtn.setGravity(Gravity.CENTER);
+        applyBtn.setMinimumHeight(dp(48));
+        applyBtn.setPadding(dp(16), dp(11), dp(16), dp(11));
+        applyBtn.setBackground(UiKit.primaryGradientPill(this, pal));
+
+        applyCheckIv = new ImageView(this);
+        applyCheckIv.setImageDrawable(AppleIcons.make(this, AppleIcons.Kind.CHECK, 0xFFFFFFFF, 16.5f, 2.2f));
+        LinearLayout.LayoutParams ckLp = new LinearLayout.LayoutParams(dp(17), dp(17));
+        ckLp.rightMargin = dp(7);
+        applyBtn.addView(applyCheckIv, ckLp);
+
+        applySpinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        applySpinner.setIndeterminate(true);
+        applySpinner.setIndeterminateTintList(ColorStateList.valueOf(0xFFFFFFFF));
+        applySpinner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(dp(17), dp(17));
+        spLp.rightMargin = dp(7);
+        applyBtn.addView(applySpinner, spLp);
+
+        applyBtnTv = new TextView(this);
+        applyBtnTv.setText("立即应用掩埋");
+        applyBtnTv.setTextSize(15f);
+        applyBtnTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        applyBtnTv.setTextColor(0xFFFFFFFF);
+        applyBtn.addView(applyBtnTv);
+
+        UiKit.attachPressBounce(applyBtn, 0.96f);
+        applyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                executeApply();
+            }
+        });
+        dock.addView(applyBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.66f));
+
+        int maxW = pal.maxContentWidthDp > 0 ? dp(pal.maxContentWidthDp) : ViewGroup.LayoutParams.MATCH_PARENT;
+        bottomDockWrap.addView(dock, new FrameLayout.LayoutParams(
+                maxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+
+        rootLayout.addView(bottomDockWrap, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+    }
+
+    private void openDeviceAdaptSheet() {
+        DeviceAdaptSheet.show(MainActivity.this, new Runnable() {
+            @Override
+            public void run() {
+                rebuildForThemeChange();
+                showBanner(true, false, "界面已切换为 " + pal.activeStyleName,
+                        "已实时应用对应系统的圆角几何与色彩语言", null);
+            }
+        });
+    }
+
+    private TextView makeSectionHeader(String text, int topMarginDp) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(12.5f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tv.setTextColor(pal.textHint);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(topMarginDp);
+        lp.bottomMargin = dp(7);
+        lp.leftMargin = dp(12);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private LinearLayout makeGroupedRow(float topRadDp, float botRadDp, View.OnClickListener onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(58));
+        row.setPadding(dp(15), dp(11), dp(14), dp(11));
+        if (onClick != null) {
+            row.setBackground(UiKit.rippleInsetRow(this, pal, topRadDp, botRadDp));
+            row.setOnClickListener(onClick);
+        }
+        return row;
+    }
+
+    private LinearLayout makeRowTextPair(String title, String sub) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(15.5f);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setTextColor(pal.textPrimary);
+        col.addView(t);
+
+        TextView s = new TextView(this);
+        s.setTag("sub");
+        s.setText(sub);
+        s.setTextSize(12f);
+        s.setSingleLine(true);
+        s.setEllipsize(TextUtils.TruncateAt.END);
+        s.setTextColor(pal.textSecondary);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(1.5f);
+        col.addView(s, sLp);
+        return col;
+    }
+
+    private TextView makeTrailingValue() {
+        TextView tv = new TextView(this);
+        tv.setTextSize(14f);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setMaxWidth(dp(115));
+        tv.setGravity(Gravity.END);
+        tv.setTextColor(pal.textSecondary);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(8);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private ImageView makeChevronRight() {
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(AppleIcons.make(this, AppleIcons.Kind.CHEVRON_RIGHT, pal.textHint, 15, 1.95f));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        lp.leftMargin = dp(5);
+        iv.setLayoutParams(lp);
+        return iv;
+    }
+
+    private EditText makeAppleInputRow(LinearLayout parent, String label, String hint, int maxLen) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(UiKit.roundRect(this, pal.surfaceAlt, 12, 0, 0));
+        row.setPadding(dp(13), dp(3), dp(13), dp(3));
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        rLp.topMargin = dp(9);
+
+        TextView lbl = new TextView(this);
+        lbl.setText(label);
+        lbl.setTextSize(13f);
+        lbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        lbl.setTextColor(pal.textSecondary);
+        row.addView(lbl, new LinearLayout.LayoutParams(dp(84), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setHintTextColor(pal.textHint);
+        et.setTextColor(pal.textPrimary);
+        et.setTextSize(14f);
+        et.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        et.setSingleLine(true);
+        et.setBackground(null);
+        et.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLen)});
+        row.addView(et, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        parent.addView(row, rLp);
+        return et;
+    }
+
+    private void updateDeepModeDesc() {
+        if (deepStealthMode) {
+            deepModeDescTv.setText("已启用 4 层全掩埋：同步修改 SIM MCC/MNC、CarrierId、国家码、运营商名与防漫游状态（推荐）。");
+        } else {
+            deepModeDescTv.setText("兼容模式：仅修改国家码、运营商名称与防漫游（保留原始 MCC/MNC，确保蜂窝 APN 零影响）。");
+        }
+    }
+
+    private void syncDraftViews() {
+        syncingInputs = true;
+        updateSelectorLabelsOnly();
+        customIsoEt.setText(draftIso);
+        customCarrierEt.setText(draftCarrier);
+        customMccMncEt.setText(draftMccMnc);
+        syncingInputs = false;
+    }
+
+    private void updateSelectorLabelsOnly() {
+        RegionCatalog.RegionItem r = RegionCatalog.findRegion(draftIso);
+        String flag = RegionCatalog.flagForCode(draftIso);
+        regionFlagBadgeTv.setText(flag);
+        if (r != null) {
+            regionTrailingTv.setText(r.zhName + " " + r.code);
+            regionSubTv.setText(r.enName + " · ISO " + r.code.toLowerCase(Locale.ROOT));
+        } else if (!draftIso.isEmpty()) {
+            regionTrailingTv.setText(draftIso);
+            regionSubTv.setText("自定义 2 位 ISO 国家码");
+        } else {
+            regionTrailingTv.setText("未选择");
+            regionSubTv.setText("点击搜索或快速选择");
+        }
+
+        if (!draftCarrier.isEmpty()) {
+            carrierTrailingTv.setText(draftCarrier);
+            carrierSubTv.setText(draftMccMnc.isEmpty()
+                    ? "仅覆写运营商名称"
+                    : ("MCC/MNC " + draftMccMnc + " · " + (draftShortName.isEmpty() ? draftCarrier : draftShortName)));
+        } else {
+            carrierTrailingTv.setText("不修改");
+            carrierSubTv.setText("点击选择预设运营商或手动填写");
+        }
+    }
+
+    private void refreshAllState() {
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                boolean binderOk = false;
+                boolean granted = false;
+                try {
+                    binderOk = Shizuku.pingBinder();
+                    if (binderOk) {
+                        granted = Shizuku.checkSelfPermission() == 0;
+                    }
+                } catch (Throwable ignored) {}
+
+                final boolean fBinder = binderOk;
+                final boolean fGranted = granted;
+                final List<SimAuditInfo> scanned = SimInspector.scanAllSims(MainActivity.this);
+                for (SimAuditInfo info : scanned) {
+                    OriginBackupStore.backupIfAbsent(MainActivity.this, info);
+                }
+
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        shizukuBinderReady = fBinder;
+                        shizukuGranted = fGranted;
+                        sims = scanned;
+                        if (selectedSlotIndex < 0 && !sims.isEmpty()) {
+                            selectedSlotIndex = sims.get(0).slotIndex;
+                            for (SimAuditInfo s : sims) {
+                                if (SimAuditInfo.isCnMccMnc(s.simOperator) || SimAuditInfo.isCnIso(s.simCountryIso)) {
+                                    selectedSlotIndex = s.slotIndex;
+                                    break;
+                                }
+                            }
+                            loadDraftForSelectedSim();
+                        }
+                        renderShizukuCard();
+                        renderSimTabs();
+                        renderRadarCard();
+                        updateActionButtonsState();
+                    }
+                });
+            }
+        });
+    }
+
+    private SimAuditInfo getSelectedSim() {
+        for (SimAuditInfo s : sims) {
+            if (s.slotIndex == selectedSlotIndex) return s;
+        }
+        return sims.isEmpty() ? null : sims.get(0);
+    }
+
+    private void loadDraftForSelectedSim() {
+        SimAuditInfo sim = getSelectedSim();
+        if (sim == null) return;
+        String lastIso = OriginBackupStore.getLastIso(this, sim.subId);
+        String lastCar = OriginBackupStore.getLastCarrier(this, sim.subId);
+        String lastShort = OriginBackupStore.getLastShort(this, sim.subId);
+        String lastMcc = OriginBackupStore.getLastMccMnc(this, sim.subId);
+
+        if (!lastIso.isEmpty()) {
+            draftIso = lastIso;
+            draftCarrier = lastCar;
+            draftShortName = lastShort;
+            draftMccMnc = lastMcc;
+        } else if (!sim.overrideIso.isEmpty()) {
+            draftIso = sim.overrideIso.toUpperCase(Locale.ROOT);
+            draftCarrier = sim.overrideCarrier;
+            draftShortName = sim.overrideCarrier;
+            RegionCatalog.CarrierItem defC = RegionCatalog.getDefaultCarrierForRegion(draftIso);
+            draftMccMnc = defC != null ? defC.mccMnc : "";
+        } else {
+            draftIso = "JP";
+            draftCarrier = "NTT docomo";
+            draftShortName = "docomo";
+            draftMccMnc = "44010";
+        }
+        syncDraftViews();
+    }
+
+    private void renderShizukuCard() {
+        if (shizukuBinderReady && shizukuGranted) {
+            shizukuDot.setBackground(UiKit.circle(pal.ok));
+            shizukuTitleTv.setText("Shizuku 提权通道正常");
+            shizukuSubTv.setText("免重启 4 层覆写 · 实时回读审计");
+            shizukuReadyTag.setVisibility(View.VISIBLE);
+            shizukuActionBtn.setVisibility(View.GONE);
+            shizukuCard.setBackground(UiKit.appleCard(this, pal));
+        } else if (shizukuBinderReady) {
+            shizukuDot.setBackground(UiKit.circle(pal.warn));
+            shizukuTitleTv.setText("Shizuku 等待授权");
+            shizukuSubTv.setText("授予权限后即可无痕修改 SIM 配置");
+            shizukuReadyTag.setVisibility(View.GONE);
+            shizukuActionBtn.setText("立即授权");
+            shizukuActionBtn.setVisibility(View.VISIBLE);
+            shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp, pal.warn, 1.0f));
+        } else {
+            shizukuDot.setBackground(UiKit.circle(pal.err));
+            shizukuTitleTv.setText("未检测到 Shizuku");
+            shizukuSubTv.setText("请先启动 Shizuku 服务，再点击右上角刷新");
+            shizukuReadyTag.setVisibility(View.GONE);
+            shizukuActionBtn.setText("重试");
+            shizukuActionBtn.setVisibility(View.VISIBLE);
+            shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp, pal.err, 1.0f));
+        }
+    }
+
+    private void renderSimTabs() {
+        simTabsContainer.removeAllViews();
+        if (sims.isEmpty()) {
+            simTabsContainer.setVisibility(View.VISIBLE);
+            TextView empty = new TextView(this);
+            empty.setText("未检测到活跃 SIM 卡槽，请确认已插卡并授权 Shizuku");
+            empty.setTextSize(13f);
+            empty.setTextColor(pal.textHint);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(16), dp(14), dp(16), dp(14));
+            empty.setBackground(UiKit.appleCard(this, pal));
+            simTabsContainer.addView(empty, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return;
+        }
+        // 单卡时直接隐去多余切换条，让 Hero 卡更纯粹聚焦！
+        if (sims.size() == 1) {
+            simTabsContainer.setVisibility(View.GONE);
+            return;
+        }
+
+        simTabsContainer.setVisibility(View.VISIBLE);
+        int activeIdx = 0;
+        String[] titles = new String[sims.size()];
+        String[] subs = new String[sims.size()];
+        int[] dots = new int[sims.size()];
+        for (int i = 0; i < sims.size(); i++) {
+            SimAuditInfo s = sims.get(i);
+            if (s.slotIndex == selectedSlotIndex) activeIdx = i;
+            String flag = RegionCatalog.flagForCode(s.simCountryIso);
+            titles[i] = flag + " SIM " + s.getSlotNumber();
+            String isoShow = s.simCountryIso.isEmpty() ? "--" : s.simCountryIso.toUpperCase(Locale.ROOT);
+            subs[i] = isoShow + " · " + s.getTitleOperator();
+            int score = s.getSimStealthScore();
+            dots[i] = score >= 6 ? pal.ok : (score >= 4 ? pal.warn : pal.err);
+        }
+
+        UiKit.SegmentedControlView seg = new UiKit.SegmentedControlView(this, pal);
+        seg.setSegments(titles, subs, dots, activeIdx, new UiKit.SegmentedControlView.OnSegmentSelected() {
+            @Override
+            public void onSelected(int index) {
+                if (index >= 0 && index < sims.size()) {
+                    selectedSlotIndex = sims.get(index).slotIndex;
+                    loadDraftForSelectedSim();
+                    renderRadarCard();
+                }
+            }
+        });
+        simTabsContainer.addView(seg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void renderRadarCard() {
+        SimAuditInfo sim = getSelectedSim();
+        radarGridContainer.removeAllViews();
+        if (sim == null) {
+            stealthRingView.setScore(0, 6);
+            radarHeaderFlagTv.setText("\uD83D\uDCF5");
+            radarHeaderTitleTv.setText("暂无可检测 SIM 卡");
+            radarHeaderMetaTv.setText("插入 SIM 卡并授权 Shizuku 后自动扫描");
+            radarScoreBadgeTv.setText("未就绪");
+            radarScoreBadgeTv.setTextColor(pal.textHint);
+            radarScoreBadgeTv.setBackground(UiKit.roundRect(this, pal.surfaceAlt, 999, 0, 0));
+            radarHintTv.setVisibility(View.GONE);
+            return;
+        }
+
+        int score = sim.getSimStealthScore();
+        stealthRingView.setScore(score, 6);
+        radarHeaderFlagTv.setText(RegionCatalog.flagForCode(sim.simCountryIso));
+        radarHeaderTitleTv.setText(sim.getTitleOperator());
+
+        String isoShow = sim.simCountryIso.isEmpty() ? "—" : sim.simCountryIso.toUpperCase(Locale.ROOT);
+        radarHeaderMetaTv.setText("SIM " + sim.getSlotNumber() + " · ISO " + isoShow + " · " + fmt(sim.simOperator));
+
+        int badgeColor;
+        int badgeBg;
+        String badgeText;
+        if (score >= 6) {
+            badgeColor = pal.ok;
+            badgeBg = pal.okSoft;
+            badgeText = "● 无痕隐蔽 " + score + "/6";
+        } else if (score >= 4) {
+            badgeColor = pal.warn;
+            badgeBg = pal.warnSoft;
+            badgeText = "● 部分掩埋 " + score + "/6";
+        } else {
+            badgeColor = pal.err;
+            badgeBg = pal.errSoft;
+            badgeText = "● 特征暴露 " + score + "/6";
+        }
+        radarScoreBadgeTv.setText(badgeText);
+        radarScoreBadgeTv.setTextColor(badgeColor);
+        radarScoreBadgeTv.setBackground(UiKit.roundRect(this, badgeBg, 999, 0, 0));
+
+        boolean isoClean = !sim.simCountryIso.isEmpty() && !SimAuditInfo.isCnIso(sim.simCountryIso);
+        boolean opClean = !sim.simOperator.isEmpty() && !SimAuditInfo.isCnMccMnc(sim.simOperator);
+        boolean simNameClean = !sim.simOperatorName.isEmpty() && !SimAuditInfo.isCnName(sim.simOperatorName);
+        boolean cidClean = !SimAuditInfo.isCnName(sim.simCarrierIdName);
+        boolean netNameClean = !SimAuditInfo.isCnName(sim.networkOperatorName);
+        boolean dispClean = !SimAuditInfo.isCnName(sim.subDisplayName);
+        boolean roamClean = !sim.isNetworkRoaming;
+        boolean towerClean = sim.isNetworkClean();
+
+        addRadarPair(
+                "SIM 国家码", fmt(sim.simCountryIso.toUpperCase(Locale.ROOT)), isoClean ? pal.ok : pal.err,
+                "MCC / MNC", fmt(sim.simOperator), opClean ? pal.ok : pal.err,
+                true
+        );
+        addRadarPair(
+                "SIM 运营商名", fmt(sim.simOperatorName), simNameClean ? pal.ok : pal.err,
+                "Carrier ID", sim.simCarrierId + " " + fmt(sim.simCarrierIdName), cidClean ? pal.ok : pal.err,
+                true
+        );
+        addRadarPair(
+                "网络显示名", fmt(sim.networkOperatorName), netNameClean ? pal.ok : pal.warn,
+                "卡槽显示名", fmt(sim.subDisplayName), dispClean ? pal.ok : pal.warn,
+                true
+        );
+        addRadarPair(
+                "漫游状态", sim.isNetworkRoaming ? "漫游 (已暴露)" : "本地归属", roamClean ? pal.ok : pal.warn,
+                "蜂窝基站", fmt(sim.networkCountryIso.toUpperCase(Locale.ROOT)) + " / " + fmt(sim.networkOperator),
+                towerClean ? pal.ok : pal.textHint,
+                false
+        );
+
+        if (!towerClean) {
+            radarHintTv.setVisibility(View.VISIBLE);
+            radarHintTv.setText("SIM 6 项核心身份均可无痕掩埋；「蜂窝基站」由当前物理信号塔广播，若需连基站项清零可开启「飞行模式 + Wi-Fi」。");
+        } else {
+            radarHintTv.setVisibility(View.VISIBLE);
+            radarHintTv.setText("当前蜂窝基站无异常地区特征，所有 SIM 与网络字段均处于纯净状态。");
+        }
+    }
+
+    private void addRadarPair(String k1, String v1, int c1, String k2, String v2, int c2, boolean bottomGap) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (bottomGap) rLp.bottomMargin = dp(8);
+
+        LinearLayout cell1 = makeRadarCell(k1, v1, c1);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp1.rightMargin = dp(8);
+        row.addView(cell1, lp1);
+
+        LinearLayout cell2 = makeRadarCell(k2, v2, c2);
+        row.addView(cell2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        radarGridContainer.addView(row, rLp);
+    }
+
+    private LinearLayout makeRadarCell(String label, String val, int dotColor) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        box.setBackground(UiKit.roundRect(this, pal.surfaceAlt, pal.innerRadiusDp, 0, 0));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        View dot = new View(this);
+        dot.setBackground(UiKit.circle(dotColor));
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(6), dp(6));
+        dLp.rightMargin = dp(6);
+        top.addView(dot, dLp);
+
+        TextView kTv = new TextView(this);
+        kTv.setText(label);
+        kTv.setTextSize(11f);
+        kTv.setSingleLine(true);
+        kTv.setEllipsize(TextUtils.TruncateAt.END);
+        kTv.setTextColor(pal.textHint);
+        top.addView(kTv);
+        box.addView(top);
+
+        TextView vTv = new TextView(this);
+        vTv.setText(val);
+        vTv.setTextSize(13.5f);
+        vTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        vTv.setSingleLine(true);
+        vTv.setEllipsize(TextUtils.TruncateAt.END);
+        vTv.setTextColor(pal.textPrimary);
+        LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vLp.topMargin = dp(4);
+        box.addView(vTv, vLp);
+        return box;
+    }
+
+    private void executeApply() {
+        if (busy) return;
+        if (!shizukuBinderReady || !shizukuGranted) {
+            showBanner(false, false, "Shizuku 尚未就绪", "请先启动并授权 Shizuku 后再试", null);
+            return;
+        }
+        final SimAuditInfo targetSim = getSelectedSim();
+        if (targetSim == null) {
+            showBanner(false, false, "未选择有效 SIM 卡", "请先确认设备已识别到 SIM 卡", null);
+            return;
+        }
+
+        final String iso = draftIso;
+        final String carrier = draftCarrier;
+        final String shortName = draftShortName;
+        final String mccMnc = draftMccMnc;
+        final boolean deep = deepStealthMode;
+
+        setBusy(true, "正在应用掩埋…");
+        showBanner(true, true, "正在写入掩埋配置",
+                "目标 " + iso + " · " + carrier + (deep && !mccMnc.isEmpty() ? (" (" + mccMnc + ")") : ""), null);
+
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                final StealthResult res = PrivClient.applyStealth(
+                        MainActivity.this, targetSim, iso, carrier, shortName, mccMnc, deep);
+                final List<SimAuditInfo> refreshed = SimInspector.scanAllSims(MainActivity.this);
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        sims = refreshed;
+                        setBusy(false, "立即应用掩埋");
+                        renderSimTabs();
+                        renderRadarCard();
+                        lastResult = res;
+                        showBanner(res.ok, res.partial, res.title,
+                                res.summary + " (" + res.elapsedMs + "ms)", res);
+                        rootLayout.performHapticFeedback(res.ok
+                                ? HapticFeedbackConstants.CONFIRM
+                                : HapticFeedbackConstants.REJECT);
+                    }
+                });
+            }
+        });
+    }
+
+    private void confirmAndReset() {
+        if (busy) return;
+        if (!shizukuBinderReady || !shizukuGranted) {
+            showBanner(false, false, "Shizuku 尚未就绪", "请先启动并授权 Shizuku", null);
+            return;
+        }
+        final SimAuditInfo targetSim = getSelectedSim();
+        if (targetSim == null) return;
+
+        LogSheet.showConfirmDialog(
+                this,
+                "还原 SIM " + targetSim.getSlotNumber() + " 原始配置？",
+                "将清空该卡槽的全部 CarrierConfig 与品牌覆写，并无损恢复原始 MCC/MNC 与卡槽名称。",
+                "确认还原",
+                true,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        executeReset(targetSim);
+                    }
+                }
+        );
+    }
+
+    private void executeReset(final SimAuditInfo targetSim) {
+        setBusy(true, "正在还原原始配置…");
+        showBanner(true, true, "正在还原 SIM " + targetSim.getSlotNumber(), "清空全部伪装覆写中…", null);
+
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                final StealthResult res = PrivClient.resetStealth(MainActivity.this, targetSim);
+                final List<SimAuditInfo> refreshed = SimInspector.scanAllSims(MainActivity.this);
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        sims = refreshed;
+                        setBusy(false, "立即应用掩埋");
+                        renderSimTabs();
+                        renderRadarCard();
+                        lastResult = res;
+                        showBanner(res.ok, res.partial, res.title,
+                                res.summary + " (" + res.elapsedMs + "ms)", res);
+                    }
+                });
+            }
+        });
+    }
+
+    private void setBusy(boolean isBusy, String applyLabel) {
+        busy = isBusy;
+        applySpinner.setVisibility(isBusy ? View.VISIBLE : View.GONE);
+        applyCheckIv.setVisibility(isBusy ? View.GONE : View.VISIBLE);
+        applyBtnTv.setText(applyLabel);
+        updateActionButtonsState();
+    }
+
+    private void updateActionButtonsState() {
+        boolean canRun = !busy && shizukuBinderReady && shizukuGranted && !sims.isEmpty();
+        applyBtn.setEnabled(canRun);
+        applyBtn.setAlpha(canRun ? 1f : 0.45f);
+        resetBtn.setEnabled(canRun);
+        resetBtn.setAlpha(canRun ? 1f : 0.45f);
+    }
+
+    private void showBanner(boolean ok, boolean partial, String title, String sub, StealthResult result) {
+        int color = ok ? (partial ? pal.warn : pal.ok) : pal.err;
+        AppleIcons.Kind iconKind = ok
+                ? (partial ? AppleIcons.Kind.WARN_TRIANGLE : AppleIcons.Kind.CHECK_CIRCLE)
+                : AppleIcons.Kind.ERR_CIRCLE;
+
+        bannerIconIv.setImageDrawable(AppleIcons.make(this, iconKind, color, 21, 2.0f));
+        bannerCard.setBackground(UiKit.roundRect(
+                this,
+                pal.surfaceGlass,
+                20,
+                UiKit.withAlpha(color, pal.dark ? 0x66 : 0x44),
+                0.85f));
+
+        bannerTitleTv.setText(title);
+        bannerTitleTv.setTextColor(pal.textPrimary);
+        bannerSubTv.setText(sub);
+        bannerSubTv.setTextColor(pal.textSecondary);
+
+        if (result != null && !result.detailReport.isEmpty()) {
+            bannerDetailBtn.setVisibility(View.VISIBLE);
+            bannerDetailBtn.setTextColor(color);
+            bannerDetailBtn.setBackground(UiKit.roundRect(this, UiKit.withAlpha(color, 0x20), 999, 0, 0));
+        } else {
+            bannerDetailBtn.setVisibility(View.GONE);
+        }
+
+        bannerWrap.setVisibility(View.VISIBLE);
+        bannerCard.animate().cancel();
+        bannerCard.setAlpha(0f);
+        bannerCard.setTranslationY(-dp(20));
+        bannerCard.setScaleX(0.96f);
+        bannerCard.setScaleY(0.96f);
+        bannerCard.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(300)
+                .setInterpolator(new PathInterpolator(0.22f, 1.08f, 0.36f, 1f))
+                .start();
+    }
+
+    private void hideBanner() {
+        bannerCard.animate()
+                .alpha(0f)
+                .translationY(-dp(16))
+                .setDuration(190)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        bannerWrap.setVisibility(View.GONE);
+                    }
+                })
+                .start();
+    }
+
+    private int dp(float v) {
+        return UiKit.dp(this, v);
+    }
+
+    private static String fmt(String s) {
+        return (s == null || s.trim().isEmpty()) ? "—" : s.trim();
+    }
+
+    private abstract static class SimpleWatcher implements TextWatcher {
+        public abstract void onChanged(String text);
+        @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+        @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+            onChanged(s == null ? "" : s.toString());
+        }
+        @Override public void afterTextChanged(Editable s) {}
+    }
+}

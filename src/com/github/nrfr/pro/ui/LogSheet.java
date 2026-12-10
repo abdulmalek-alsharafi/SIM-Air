@@ -1,0 +1,655 @@
+package com.github.nrfr.pro.ui;
+
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.net.Uri;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import com.github.nrfr.pro.core.AppMeta;
+import com.github.nrfr.pro.core.DeviceEnvDetector;
+import com.github.nrfr.pro.core.LogStore;
+import java.util.List;
+
+/**
+ * Apple HIG 风格运行日志抽屉、精致居中诊断卡片与 iOS 风格二次确认弹窗。
+ */
+public final class LogSheet {
+
+    private LogSheet() {}
+
+    public static void showLogs(final Context context) {
+        final UiKit.Palette pal = UiKit.palette(context);
+        final Dialog dialog = new Dialog(context, android.R.style.Theme_Translucent_NoTitleBar);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        FrameLayout root = new FrameLayout(context);
+        final View scrim = new View(context);
+        scrim.setBackgroundColor(pal.dark ? 0x99000000 : 0x56000000);
+        scrim.setAlpha(0f);
+        root.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        int screenH = context.getResources().getDisplayMetrics().heightPixels;
+        final int sheetH = (int) (screenH * 0.82f);
+
+        final LinearLayout sheet = new LinearLayout(context);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackground(UiKit.topRoundRect(context, pal.sheetBg, pal.sheetRadiusDp));
+        UiKit.applySoftElevation(sheet, context, pal, 20f);
+        root.addView(sheet, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, sheetH, Gravity.BOTTOM));
+
+        final boolean[] closing = {false};
+        final Runnable dismiss = new Runnable() {
+            @Override
+            public void run() {
+                if (closing[0]) return;
+                closing[0] = true;
+                scrim.animate().alpha(0f).setDuration(180).start();
+                sheet.animate().translationY(sheetH + UiKit.dp(context, 36)).setDuration(220)
+                        .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
+                        .setListener(new AnimatorListenerAdapter() {
+                            @Override
+                            public void onAnimationEnd(Animator animation) {
+                                try { dialog.dismiss(); } catch (Throwable ignored) {}
+                            }
+                        }).start();
+            }
+        };
+        scrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dismiss.run(); }
+        });
+
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(UiKit.dp(context, 20), UiKit.dp(context, 10), UiKit.dp(context, 20), UiKit.dp(context, 10));
+
+        View handle = new View(context);
+        handle.setBackground(UiKit.roundRect(context, pal.hairline, 3, 0, 0));
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(UiKit.dp(context, 38), UiKit.dp(context, 4.5f));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        header.addView(handle, hLp);
+
+        LinearLayout topBar = new LinearLayout(context);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbLp.topMargin = UiKit.dp(context, 14);
+        header.addView(topBar, tbLp);
+
+        TextView title = new TextView(context);
+        title.setText("运行日志与审计");
+        title.setTextSize(20f);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        title.setTextColor(pal.textPrimary);
+        topBar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        FrameLayout closeBtn = new FrameLayout(context);
+        int cSz = UiKit.dp(context, 32);
+        closeBtn.setBackground(UiKit.rippleRoundRect(context, pal.surfaceAlt, pal.ripple, 16, 0, 0));
+        ImageView closeIv = new ImageView(context);
+        closeIv.setImageDrawable(AppleIcons.make(context, AppleIcons.Kind.CLOSE, pal.textSecondary, 15, 2.0f));
+        closeBtn.addView(closeIv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        UiKit.attachPressBounce(closeBtn, 0.92f);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dismiss.run(); }
+        });
+        topBar.addView(closeBtn, new LinearLayout.LayoutParams(cSz, cSz));
+
+        TextView pathTv = new TextView(context);
+        pathTv.setText(LogStore.getPrimaryLogPath(context));
+        pathTv.setTextSize(11f);
+        pathTv.setTextColor(pal.textHint);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pLp.topMargin = UiKit.dp(context, 5);
+        header.addView(pathTv, pLp);
+
+        LinearLayout actions = new LinearLayout(context);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aLp.topMargin = UiKit.dp(context, 12);
+        header.addView(actions, aLp);
+
+        final ScrollView scroll = new ScrollView(context);
+        scroll.setVerticalScrollBarEnabled(false);
+        final LinearLayout listBox = new LinearLayout(context);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        listBox.setPadding(UiKit.dp(context, 16), UiKit.dp(context, 6), UiKit.dp(context, 16), UiKit.dp(context, 28));
+        scroll.addView(listBox);
+
+        final Runnable render = new Runnable() {
+            @Override
+            public void run() {
+                listBox.removeAllViews();
+                List<LogStore.Entry> entries = LogStore.getEntries(context);
+                if (entries.isEmpty()) {
+                    TextView empty = new TextView(context);
+                    empty.setText("暂无运行记录");
+                    empty.setTextSize(14f);
+                    empty.setTextColor(pal.textHint);
+                    empty.setGravity(Gravity.CENTER);
+                    empty.setPadding(0, UiKit.dp(context, 56), 0, 0);
+                    listBox.addView(empty);
+                    return;
+                }
+                LinearLayout grouped = new LinearLayout(context);
+                grouped.setOrientation(LinearLayout.VERTICAL);
+                grouped.setBackground(UiKit.appleCard(context, pal));
+
+                for (int i = entries.size() - 1; i >= 0; i--) {
+                    if (i < entries.size() - 1) {
+                        grouped.addView(UiKit.makeHairline(context, pal, 16));
+                    }
+                    LogStore.Entry e = entries.get(i);
+                    LinearLayout row = new LinearLayout(context);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.TOP);
+                    row.setPadding(UiKit.dp(context, 14), UiKit.dp(context, 10), UiKit.dp(context, 14), UiKit.dp(context, 10));
+
+                    int levelColor = pal.textSecondary;
+                    int badgeBg = pal.surfaceAlt;
+                    if ("OK".equals(e.level)) {
+                        levelColor = pal.ok;
+                        badgeBg = pal.okSoft;
+                    } else if ("ERR".equals(e.level)) {
+                        levelColor = pal.err;
+                        badgeBg = pal.errSoft;
+                    } else if ("WARN".equals(e.level)) {
+                        levelColor = pal.warn;
+                        badgeBg = pal.warnSoft;
+                    } else if ("AUDIT".equals(e.level)) {
+                        levelColor = pal.accentText;
+                        badgeBg = pal.accentSoft;
+                    }
+
+                    TextView lvl = new TextView(context);
+                    lvl.setText(e.level);
+                    lvl.setTextSize(10f);
+                    lvl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    lvl.setTextColor(levelColor);
+                    lvl.setGravity(Gravity.CENTER);
+                    lvl.setPadding(UiKit.dp(context, 6), UiKit.dp(context, 2.5f), UiKit.dp(context, 6), UiKit.dp(context, 2.5f));
+                    lvl.setBackground(UiKit.roundRect(context, badgeBg, 7, 0, 0));
+                    LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                            UiKit.dp(context, 48), ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lLp.rightMargin = UiKit.dp(context, 10);
+                    lLp.topMargin = UiKit.dp(context, 1);
+                    row.addView(lvl, lLp);
+
+                    LinearLayout content = new LinearLayout(context);
+                    content.setOrientation(LinearLayout.VERTICAL);
+                    TextView msgTv = new TextView(context);
+                    msgTv.setText(e.message);
+                    msgTv.setTextSize(12.2f);
+                    msgTv.setTypeface(Typeface.MONOSPACE);
+                    msgTv.setLineSpacing(UiKit.dp(context, 2), 1f);
+                    msgTv.setTextColor(pal.textPrimary);
+                    content.addView(msgTv);
+
+                    if (!e.time.isEmpty()) {
+                        TextView tsTv = new TextView(context);
+                        tsTv.setText(e.time);
+                        tsTv.setTextSize(10.5f);
+                        tsTv.setTextColor(pal.textHint);
+                        LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        tsLp.topMargin = UiKit.dp(context, 2);
+                        content.addView(tsTv, tsLp);
+                    }
+                    row.addView(content, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    grouped.addView(row);
+                }
+                listBox.addView(grouped);
+            }
+        };
+
+        TextView copyBtn = makePill(context, pal, "复制全部", pal.accentText, pal.accentSoft);
+        copyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("NRFR PRO Logs", LogStore.getAllText(context)));
+                    Toast.makeText(context, "已复制全部日志", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        b1Lp.rightMargin = UiKit.dp(context, 8);
+        actions.addView(copyBtn, b1Lp);
+
+        TextView refreshBtn = makePill(context, pal, "刷新", pal.textPrimary, pal.surface);
+        refreshBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { render.run(); }
+        });
+        LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        b2Lp.rightMargin = UiKit.dp(context, 8);
+        actions.addView(refreshBtn, b2Lp);
+
+        TextView clearBtn = makePill(context, pal, "清空", pal.err, pal.errSoft);
+        clearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                LogStore.clear(context);
+                render.run();
+                Toast.makeText(context, "日志已清空", Toast.LENGTH_SHORT).show();
+            }
+        });
+        actions.addView(clearBtn);
+
+        sheet.addView(header);
+        sheet.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        render.run();
+
+        dialog.setContentView(root);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            UiKit.applyWindowBlurIfSupported(w, context, 24);
+        }
+        dialog.show();
+
+        sheet.setTranslationY(sheetH);
+        scrim.animate().alpha(1f).setDuration(220).start();
+        sheet.animate().translationY(0f).setDuration(320)
+                .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
+    }
+
+    /** 苹果风格居中警告确认框（彻底替换原生丑陋的 AlertDialog） */
+    public static void showConfirmDialog(
+            final Context context,
+            String title,
+            String message,
+            String confirmText,
+            boolean destructive,
+            final Runnable onConfirm
+    ) {
+        final UiKit.Palette pal = UiKit.palette(context);
+        final Dialog dialog = new Dialog(context, android.R.style.Theme_Translucent_NoTitleBar);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        FrameLayout root = new FrameLayout(context);
+        final View scrim = new View(context);
+        scrim.setBackgroundColor(pal.dark ? 0x99000000 : 0x56000000);
+        scrim.setAlpha(0f);
+        root.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final LinearLayout card = new LinearLayout(context);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(UiKit.roundRect(context, pal.surface, 24,
+                pal.dark ? 0x26FFFFFF : 0x10000000, 0.65f));
+        UiKit.applySoftElevation(card, context, pal, 24f);
+
+        LinearLayout textBox = new LinearLayout(context);
+        textBox.setOrientation(LinearLayout.VERTICAL);
+        textBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        textBox.setPadding(UiKit.dp(context, 22), UiKit.dp(context, 22), UiKit.dp(context, 22), UiKit.dp(context, 18));
+
+        TextView titleTv = new TextView(context);
+        titleTv.setText(title);
+        titleTv.setTextSize(17.5f);
+        titleTv.setGravity(Gravity.CENTER);
+        titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        titleTv.setTextColor(pal.textPrimary);
+        textBox.addView(titleTv);
+
+        TextView msgTv = new TextView(context);
+        msgTv.setText(message);
+        msgTv.setTextSize(13.5f);
+        msgTv.setGravity(Gravity.CENTER);
+        msgTv.setLineSpacing(UiKit.dp(context, 3), 1f);
+        msgTv.setTextColor(pal.textSecondary);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mLp.topMargin = UiKit.dp(context, 8);
+        textBox.addView(msgTv, mLp);
+        card.addView(textBox);
+
+        // iOS 极细发丝分隔线
+        card.addView(UiKit.makeHairline(context, pal, 0));
+
+        LinearLayout btnRow = new LinearLayout(context);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        final Runnable close = new Runnable() {
+            @Override
+            public void run() {
+                try { dialog.dismiss(); } catch (Throwable ignored) {}
+            }
+        };
+
+        TextView cancelBtn = new TextView(context);
+        cancelBtn.setText("取消");
+        cancelBtn.setTextSize(16f);
+        cancelBtn.setGravity(Gravity.CENTER);
+        cancelBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        cancelBtn.setTextColor(pal.accentText);
+        cancelBtn.setMinimumHeight(UiKit.dp(context, 50));
+        cancelBtn.setBackground(UiKit.rippleInsetRow(context, pal, 0f, 0f));
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { close.run(); }
+        });
+        btnRow.addView(cancelBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        View vDiv = new View(context);
+        vDiv.setBackgroundColor(pal.hairline);
+        btnRow.addView(vDiv, new LinearLayout.LayoutParams(Math.max(1, UiKit.dp(context, 0.55f)), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        TextView okBtn = new TextView(context);
+        okBtn.setText(confirmText);
+        okBtn.setTextSize(16f);
+        okBtn.setGravity(Gravity.CENTER);
+        okBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        okBtn.setTextColor(destructive ? pal.err : pal.accentText);
+        okBtn.setMinimumHeight(UiKit.dp(context, 50));
+        okBtn.setBackground(UiKit.rippleInsetRow(context, pal, 0f, 0f));
+        okBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                close.run();
+                if (onConfirm != null) onConfirm.run();
+            }
+        });
+        btnRow.addView(okBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(btnRow);
+
+        int maxW = Math.min(UiKit.dp(context, 316),
+                context.getResources().getDisplayMetrics().widthPixels - UiKit.dp(context, 44));
+        root.addView(card, new FrameLayout.LayoutParams(maxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        scrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { close.run(); }
+        });
+
+        dialog.setContentView(root);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            UiKit.applyWindowBlurIfSupported(w, context, 20);
+        }
+        dialog.show();
+
+        scrim.animate().alpha(1f).setDuration(180).start();
+        card.setScaleX(0.90f);
+        card.setScaleY(0.90f);
+        card.setAlpha(0f);
+        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(240)
+                .setInterpolator(new PathInterpolator(0.22f, 1.08f, 0.36f, 1f)).start();
+    }
+
+    public static void showDetailDialog(final Context context, String title, final String detailText, boolean ok, boolean partial) {
+        final UiKit.Palette pal = UiKit.palette(context);
+        final Dialog dialog = new Dialog(context, android.R.style.Theme_Translucent_NoTitleBar);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        FrameLayout root = new FrameLayout(context);
+        final View scrim = new View(context);
+        scrim.setBackgroundColor(pal.dark ? 0x99000000 : 0x56000000);
+        scrim.setAlpha(0f);
+        root.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final LinearLayout card = new LinearLayout(context);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(UiKit.roundRect(context, pal.surface, 26,
+                pal.dark ? 0x26FFFFFF : 0x10000000, 0.65f));
+        card.setPadding(UiKit.dp(context, 22), UiKit.dp(context, 20), UiKit.dp(context, 22), UiKit.dp(context, 18));
+        UiKit.applySoftElevation(card, context, pal, 24f);
+
+        TextView titleTv = new TextView(context);
+        titleTv.setText(title);
+        titleTv.setTextSize(18f);
+        titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        titleTv.setTextColor(ok ? (partial ? pal.warn : pal.textPrimary) : pal.err);
+        card.addView(titleTv);
+
+        ScrollView sv = new ScrollView(context);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        svLp.topMargin = UiKit.dp(context, 12);
+        svLp.bottomMargin = UiKit.dp(context, 16);
+
+        TextView bodyTv = new TextView(context);
+        bodyTv.setText(detailText == null || detailText.isEmpty() ? "无更多详情" : detailText);
+        bodyTv.setTextSize(13f);
+        bodyTv.setLineSpacing(UiKit.dp(context, 3.5f), 1f);
+        bodyTv.setTextColor(pal.textSecondary);
+        bodyTv.setTextIsSelectable(true);
+        sv.addView(bodyTv);
+        card.addView(sv, svLp);
+
+        LinearLayout btnRow = new LinearLayout(context);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END);
+
+        TextView copyBtn = makePill(context, pal, "复制内容", pal.accentText, pal.accentSoft);
+        copyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("NRFR PRO Report", detailText));
+                    Toast.makeText(context, "内容已复制", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.rightMargin = UiKit.dp(context, 8);
+        btnRow.addView(copyBtn, cLp);
+
+        TextView okBtn = makePill(context, pal, "完成", 0xFFFFFFFF, pal.accent);
+        okBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dialog.dismiss(); }
+        });
+        btnRow.addView(okBtn);
+        card.addView(btnRow);
+
+        int maxW = Math.min(UiKit.dp(context, 380),
+                context.getResources().getDisplayMetrics().widthPixels - UiKit.dp(context, 36));
+        root.addView(card, new FrameLayout.LayoutParams(maxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        scrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dialog.dismiss(); }
+        });
+
+        dialog.setContentView(root);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            UiKit.applyWindowBlurIfSupported(w, context, 20);
+        }
+        dialog.show();
+
+        scrim.animate().alpha(1f).setDuration(180).start();
+        card.setScaleX(0.92f);
+        card.setScaleY(0.92f);
+        card.setAlpha(0f);
+        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(240)
+                .setInterpolator(new PathInterpolator(0.22f, 1.06f, 0.36f, 1f)).start();
+    }
+
+    public static void showAboutDialog(final Context context) {
+        final UiKit.Palette pal = UiKit.palette(context);
+        DeviceEnvDetector.DeviceProfile dev = pal.device;
+        final String info = AppMeta.APP_NAME + " v" + AppMeta.VERSION_NAME + " · 无痕 SIM 运营商掩埋工具\n"
+                + "包名：" + AppMeta.PACKAGE_NAME + "\n\n"
+                + "开源仓库与作者信息：\n"
+                + "· GitHub 仓库：" + AppMeta.GITHUB_REPO_URL + "\n"
+                + "· 作者抖音号：" + AppMeta.DOUYIN_ID + "\n\n"
+                + "当前设备自动识别结果：\n"
+                + "· 设备机型：" + dev.marketModel + "\n"
+                + "· 识别系统：" + dev.osDisplayName + " (" + dev.romFamily.styleTag + ")\n"
+                + "· 系统版本：" + dev.getAndroidLabel() + "\n"
+                + "· 当前视觉：" + pal.activeStyleName + "\n\n"
+                + "核心亮点：\n"
+                + "1. Apple HIG 旗舰重塑：渐变雾化顶栏、同心全圆润可拖动 SIM 滑块、自绘矢量图标、iOS 弹簧开关与悬浮液态玻璃底栏。\n"
+                + "2. 全版本与全系统自适应：兼容 Android 8–17（API 26–37+），自动识别 OriginOS / HyperOS / ColorOS / One UI / HarmonyOS / MagicOS / OxygenOS / Flyme / Pixel 并匹配专属视觉。\n"
+                + "3. 零闪退四层无痕掩埋：免重启提权通道 + 全维度 8 项 SIM 审计。\n\n"
+                + "致敬原开源项目：Ackites/Nrfr (com.github.nrfr)";
+
+        final Dialog dialog = new Dialog(context, android.R.style.Theme_Translucent_NoTitleBar);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        FrameLayout root = new FrameLayout(context);
+        final View scrim = new View(context);
+        scrim.setBackgroundColor(pal.dark ? 0x99000000 : 0x56000000);
+        scrim.setAlpha(0f);
+        root.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final LinearLayout card = new LinearLayout(context);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(UiKit.roundRect(context, pal.surface, 26,
+                pal.dark ? 0x26FFFFFF : 0x10000000, 0.65f));
+        card.setPadding(UiKit.dp(context, 22), UiKit.dp(context, 20), UiKit.dp(context, 22), UiKit.dp(context, 18));
+        UiKit.applySoftElevation(card, context, pal, 24f);
+
+        TextView titleTv = new TextView(context);
+        titleTv.setText("关于 " + AppMeta.APP_NAME);
+        titleTv.setTextSize(19f);
+        titleTv.setTypeface(UiKit.boldTypeface(700));
+        titleTv.setTextColor(pal.textPrimary);
+        card.addView(titleTv);
+
+        ScrollView sv = new ScrollView(context);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        svLp.topMargin = UiKit.dp(context, 12);
+        svLp.bottomMargin = UiKit.dp(context, 16);
+
+        TextView bodyTv = new TextView(context);
+        bodyTv.setText(info);
+        bodyTv.setTextSize(13f);
+        bodyTv.setLineSpacing(UiKit.dp(context, 3.5f), 1f);
+        bodyTv.setTextColor(pal.textSecondary);
+        bodyTv.setTextIsSelectable(true);
+        sv.addView(bodyTv);
+        card.addView(sv, svLp);
+
+        LinearLayout btnRow = new LinearLayout(context);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END);
+
+        TextView repoBtn = makePill(context, pal, "GitHub 仓库", pal.accentText, pal.accentSoft);
+        repoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(AppMeta.GITHUB_REPO_URL));
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(it);
+                } catch (Throwable ignored) {
+                    ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("NRFR Pro GitHub", AppMeta.GITHUB_REPO_URL));
+                        Toast.makeText(context, "已复制仓库链接", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            }
+        });
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rLp.rightMargin = UiKit.dp(context, 8);
+        btnRow.addView(repoBtn, rLp);
+
+        TextView dyBtn = makePill(context, pal, "复制抖音号", pal.textPrimary, pal.surfaceAlt);
+        dyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("Douyin ID", AppMeta.DOUYIN_ID));
+                    Toast.makeText(context, "已复制抖音号：" + AppMeta.DOUYIN_ID, Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.rightMargin = UiKit.dp(context, 8);
+        btnRow.addView(dyBtn, dLp);
+
+        TextView okBtn = makePill(context, pal, "完成", 0xFFFFFFFF, pal.accent);
+        okBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dialog.dismiss(); }
+        });
+        btnRow.addView(okBtn);
+        card.addView(btnRow);
+
+        int maxW = Math.min(UiKit.dp(context, 386),
+                context.getResources().getDisplayMetrics().widthPixels - UiKit.dp(context, 34));
+        root.addView(card, new FrameLayout.LayoutParams(maxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        scrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dialog.dismiss(); }
+        });
+
+        dialog.setContentView(root);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            UiKit.applyWindowBlurIfSupported(w, context, 20);
+        }
+        dialog.show();
+
+        scrim.animate().alpha(1f).setDuration(180).start();
+        card.setScaleX(0.92f);
+        card.setScaleY(0.92f);
+        card.setAlpha(0f);
+        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(240)
+                .setInterpolator(new PathInterpolator(0.22f, 1.06f, 0.36f, 1f)).start();
+    }
+
+    private static TextView makePill(Context ctx, UiKit.Palette pal, String text, int textColor, int bgColor) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(13f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setTextColor(textColor);
+        tv.setPadding(UiKit.dp(ctx, 15), UiKit.dp(ctx, 8), UiKit.dp(ctx, 15), UiKit.dp(ctx, 8));
+        tv.setBackground(UiKit.rippleRoundRect(ctx, bgColor, pal.ripple, 999, 0, 0));
+        UiKit.attachPressBounce(tv, 0.94f);
+        return tv;
+    }
+}

@@ -1,0 +1,19 @@
+# Signing keys & local binaries (NEVER commit private keys)
+scripts/*.jks
+*.keystore
+*.jks
+base.apk
+dist/
+dec/
+.nomedia
+
+# Build artifacts & IDE files
+build/
+.gradle/
+.idea/
+*.iml
+*.apk
+*.idsig
+*.class
+*.dex
+.DS_Store
