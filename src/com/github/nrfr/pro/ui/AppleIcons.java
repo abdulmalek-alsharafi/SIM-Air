@@ -43,7 +43,8 @@ public final class AppleIcons {
         REPO_LINK,
         DOUYIN_NOTE,
         BOLT,
-        TERMINAL_ROOT
+        TERMINAL_ROOT,
+        UPDATE_ARROW
     }
 
     private AppleIcons() {}
@@ -344,6 +345,16 @@ public final class AppleIcons {
                     path.lineTo(7.4f * u, 14.6f * u);
                     c.drawPath(path, strokePaint);
                     c.drawLine(12.4f * u, 14.8f * u, 16.6f * u, 14.8f * u, strokePaint);
+                    break;
+
+                case UPDATE_ARROW:
+                    // Apple SF Symbols 圆形向下更新/下载箭头图标
+                    c.drawCircle(12f * u, 12f * u, 8.6f * u, strokePaint);
+                    c.drawLine(12f * u, 7.6f * u, 12f * u, 15.8f * u, strokePaint);
+                    path.moveTo(8.6f * u, 12.6f * u);
+                    path.lineTo(12f * u, 16.0f * u);
+                    path.lineTo(15.4f * u, 12.6f * u);
+                    c.drawPath(path, strokePaint);
                     break;
             }
 

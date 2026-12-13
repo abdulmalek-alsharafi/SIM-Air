@@ -359,6 +359,48 @@ public final class OriginBackupStore {
         prefs(ctx).edit().putBoolean("root_ever_granted", granted).apply();
     }
 
+    /** 启动时自动检查更新开关（默认开启） */
+    public static boolean isAutoCheckUpdateEnabled(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return true;
+        return prefs(ctx).getBoolean("auto_check_update_enabled", true);
+    }
+
+    public static void setAutoCheckUpdateEnabled(Context ctx, boolean enabled) {
+        if (!isStorageUnlocked(ctx)) return;
+        prefs(ctx).edit().putBoolean("auto_check_update_enabled", enabled).apply();
+    }
+
+    public static long getLastUpdateCheckTime(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return 0L;
+        return prefs(ctx).getLong("last_update_check_ms", 0L);
+    }
+
+    public static void setLastUpdateCheckTime(Context ctx, long timeMs) {
+        if (!isStorageUnlocked(ctx)) return;
+        prefs(ctx).edit().putLong("last_update_check_ms", timeMs).apply();
+    }
+
+    public static String getIgnoredUpdateVersion(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return "";
+        return prefs(ctx).getString("ignored_update_version", "");
+    }
+
+    public static void setIgnoredUpdateVersion(Context ctx, String version) {
+        if (!isStorageUnlocked(ctx)) return;
+        prefs(ctx).edit().putString("ignored_update_version", version == null ? "" : version.trim()).apply();
+    }
+
+    /** 记录上次已向用户自动弹出过“更新后首次更新日志弹窗”的 versionCode */
+    public static int getLastSeenChangelogVersionCode(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return 0;
+        return prefs(ctx).getInt("last_seen_changelog_ver_code", 0);
+    }
+
+    public static void setLastSeenChangelogVersionCode(Context ctx, int versionCode) {
+        if (!isStorageUnlocked(ctx)) return;
+        prefs(ctx).edit().putInt("last_seen_changelog_ver_code", versionCode).apply();
+    }
+
     private static Set<String> readSubIdSet(SharedPreferences sp) {
         Set<String> out = new LinkedHashSet<>();
         String raw = sp.getString("active_sub_ids", "");

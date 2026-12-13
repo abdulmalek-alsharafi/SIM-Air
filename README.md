@@ -4,7 +4,7 @@
 > 同时向下兼容至 Android 8.0（API 26），内置 **Apple HIG 液态玻璃质感 × 全品牌 Android 系统自动识别适配 UI**
 
 [![Android](https://img.shields.io/badge/Android-8.0%20~%2017%20(API%2026--37%2B)-34C759?style=flat-square&logo=android&logoColor=white)](https://github.com/ken-0819/NRFR-Pro/releases)
-[![Release](https://img.shields.io/badge/Release-v2.4.0-007AFF?style=flat-square)](https://github.com/ken-0819/NRFR-Pro/releases/tag/v2.4.0)
+[![Release](https://img.shields.io/badge/Release-v2.4.1-007AFF?style=flat-square)](https://github.com/ken-0819/NRFR-Pro/releases/tag/v2.4.1)
 [![Dual Engine](https://img.shields.io/badge/Engine-Root%20%2B%20Shizuku%20双引擎-5856D6?style=flat-square)](https://github.com/RikkaApps/Shizuku)
 [![Original](https://img.shields.io/badge/Original-Ackites%2FNrfr-1D1D1F?style=flat-square&logo=github)](https://github.com/Ackites/Nrfr)
 
@@ -52,9 +52,10 @@
 | :--- | :--- | :--- |
 | 新版安卓支持 | 最高适配至 Android 14（targetSdk 34） | **深度适配 Android 14 / 15 / 16 / 17（API 37 实机验证）**，向下兼容至 Android 8 |
 | 提权方式 | 仅支持 Shizuku | **原生 Root 直连（Magisk / KernelSU / APatch，免 Shizuku）+ Shizuku 免 Root 双引擎一键切换** |
+| 版本更新体验 | 需手动去仓库查看 | **更新后首次启动自动弹出更新日志 + 启动自动检测 GitHub 新版本与 APK 直链下载** |
 | 提权执行体验 | 触发系统重启宿主进程 | **免重启零闪退**（Shizuku `INSTR_FLAG_NO_RESTART` / Root 独立 UID 0 进程），实时回读 8 维度对比 |
 | 隐蔽覆盖深度 | 国家码 + 运营商名（3 项字段） | **4 层协同全覆写**（含 MCC/MNC、CarrierId、14+ CarrierConfig、防漫游、卡槽名） |
-| 界面与包体积 | Material3 Compose（约 7 MB） | **纯原生自绘 Apple HIG + 多系统自适应（约 170 KB）** |
+| 界面与包体积 | Material3 Compose（约 7 MB） | **纯原生自绘 Apple HIG + 多系统自适应（约 200 KB）** |
 | 安装包名 | `com.github.nrfr` | `com.github.nrfr.pro`（独立共存，互不冲突） |
 
 ---
@@ -81,7 +82,7 @@
 bash build.sh
 ```
 
-编译产物输出至 `dist/NRFR-PRO-2.4.0.apk`（首次运行自动在本地生成 `scripts/nrfr-v2.jks`，该密钥文件已被 `.gitignore` 严格忽略，不会提交到仓库）。
+编译产物输出至 `dist/NRFR-PRO-2.4.1.apk`（首次运行自动在本地生成 `scripts/nrfr-v2.jks`，该密钥文件已被 `.gitignore` 严格忽略，不会提交到仓库）。
 
 ---
 

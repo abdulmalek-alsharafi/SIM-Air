@@ -40,6 +40,7 @@ import com.github.nrfr.pro.core.DeviceEnvDetector;
 import com.github.nrfr.pro.core.LogStore;
 import com.github.nrfr.pro.core.OriginBackupStore;
 import com.github.nrfr.pro.core.SimInspector;
+import com.github.nrfr.pro.core.UpdateChecker;
 import com.github.nrfr.pro.data.RegionCatalog;
 import com.github.nrfr.pro.model.SimAuditInfo;
 import com.github.nrfr.pro.model.StealthResult;
@@ -52,6 +53,7 @@ import com.github.nrfr.pro.ui.LogSheet;
 import com.github.nrfr.pro.ui.PrivModeSheet;
 import com.github.nrfr.pro.ui.SmoothPickerSheet;
 import com.github.nrfr.pro.ui.UiKit;
+import com.github.nrfr.pro.ui.UpdateSheet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -64,6 +66,13 @@ public final class MainActivity extends Activity {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
+
+    private UpdateChecker.CheckResult latestUpdateResult = null;
+    private UpdateChecker.CheckResult pendingNewVersionDialogResult = null;
+    private boolean autoUpdateCheckedThisSession = false;
+    private boolean checkingUpdateNow = false;
+    private boolean whatsNewShowing = false;
 
     private UiKit.Palette pal;
     private boolean busy = false;
@@ -133,6 +142,8 @@ public final class MainActivity extends Activity {
     private TextView autoRestoreSubTv;
     private TextView privModeSubTv;
     private TextView privModeTrailingTv;
+    private TextView updateRowSubTv;
+    private TextView updateRowTrailingTv;
     private TextView deepModeDescTv;
     private ImageView advChevronIv;
     private LinearLayout advPanel;
@@ -233,6 +244,8 @@ public final class MainActivity extends Activity {
         Shizuku.addRequestPermissionResultListener(permissionResultListener);
 
         refreshAllState();
+        maybeShowWhatsNewOnFirstLaunch();
+        maybeRunAutoUpdateCheck();
     }
 
     @Override
@@ -260,6 +273,7 @@ public final class MainActivity extends Activity {
         UiKit.setupAdaptiveEdgeToEdge(getWindow(), pal);
         renderShizukuCard();
         updatePrivModeRow();
+        updateUpdateRow();
         renderSimTabs();
         renderRadarCard();
         updateAutoRestoreSub();
@@ -275,6 +289,8 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshAllState();
+        maybeShowWhatsNewOnFirstLaunch();
+        maybeRunAutoUpdateCheck();
     }
 
     @Override
@@ -285,6 +301,7 @@ public final class MainActivity extends Activity {
         Shizuku.removeBinderDeadListener(binderDeadListener);
         Shizuku.removeRequestPermissionResultListener(permissionResultListener);
         worker.shutdownNow();
+        updateExecutor.shutdownNow();
     }
 
     private void buildUi() {
@@ -569,11 +586,20 @@ public final class MainActivity extends Activity {
         verTag.setText("v" + AppMeta.VERSION_NAME);
         verTag.setTextSize(11.5f);
         verTag.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        verTag.setTextColor(pal.textHint);
+        verTag.setTextColor(pal.accentText);
+        verTag.setPadding(dp(7), dp(2), dp(7), dp(2));
+        verTag.setBackground(UiKit.rippleRoundRect(this, pal.accentSoft, pal.ripple, 999, 0, 0));
+        verTag.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                openUpdateCenterSheet();
+            }
+        });
         LinearLayout.LayoutParams vtLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vtLp.leftMargin = dp(8);
-        vtLp.bottomMargin = dp(6);
+        vtLp.bottomMargin = dp(5);
         largeTitleRow.addView(verTag, vtLp);
         box.addView(largeTitleRow, tlLp);
 
@@ -1134,6 +1160,31 @@ public final class MainActivity extends Activity {
 
         card.addView(UiKit.makeHairline(this, pal, 62));
 
+        // 行 1.5：更新日志与自动检查 GitHub 更新
+        LinearLayout updateRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                openUpdateCenterSheet();
+            }
+        });
+        FrameLayout updBadge = AppleIcons.squircleBadge(this, 0xFF32ADE6,
+                AppleIcons.Kind.UPDATE_ARROW, 0xFFFFFFFF, 34, 9);
+        LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        upLp.rightMargin = dp(13);
+        updateRow.addView(updBadge, upLp);
+
+        LinearLayout updTexts = makeRowTextPair("更新日志与检查更新", "自动检测 GitHub 新版本 · 查看更新说明");
+        updateRowSubTv = (TextView) updTexts.findViewWithTag("sub");
+        updateRow.addView(updTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        updateRowTrailingTv = makeTrailingValue();
+        updateRow.addView(updateRowTrailingTv);
+        updateRow.addView(makeChevronRight());
+        card.addView(updateRow);
+
+        card.addView(UiKit.makeHairline(this, pal, 62));
+
         // 行 2：GitHub 开源仓库 (NRFR Pro)
         LinearLayout repoRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
             @Override
@@ -1218,6 +1269,7 @@ public final class MainActivity extends Activity {
         card.addView(aboutRow);
 
         parent.addView(card);
+        updateUpdateRow();
     }
 
     private void openExternalUrl(String url) {
@@ -1345,6 +1397,182 @@ public final class MainActivity extends Activity {
                         "已实时应用对应系统的圆角几何与色彩语言", null);
             }
         });
+    }
+
+    /**
+     * 更新应用后首次进入自动弹出本版本更新日志弹窗（每 versionCode 仅弹一次，后续进入不再弹出）。
+     */
+    private void maybeShowWhatsNewOnFirstLaunch() {
+        int seenCode = OriginBackupStore.getLastSeenChangelogVersionCode(this);
+        if (seenCode >= AppMeta.VERSION_CODE) {
+            return;
+        }
+        OriginBackupStore.setLastSeenChangelogVersionCode(this, AppMeta.VERSION_CODE);
+        whatsNewShowing = true;
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) {
+                    whatsNewShowing = false;
+                    return;
+                }
+                UpdateSheet.showWhatsNewDialog(
+                        MainActivity.this,
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                whatsNewShowing = false;
+                                openUpdateCenterSheet();
+                            }
+                        },
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                whatsNewShowing = false;
+                                maybePresentPendingUpdateDialog();
+                            }
+                        }
+                );
+            }
+        }, 420L);
+    }
+
+    /**
+     * 应用启动时直接检查 GitHub 是否有新版本发布（后台静默，不阻塞 UI 与提权操作）。
+     */
+    private void maybeRunAutoUpdateCheck() {
+        if (autoUpdateCheckedThisSession) return;
+        if (!OriginBackupStore.isAutoCheckUpdateEnabled(this)) return;
+        autoUpdateCheckedThisSession = true;
+        runGitHubUpdateCheck(false);
+    }
+
+    private void runGitHubUpdateCheck(final boolean manual) {
+        if (checkingUpdateNow) {
+            if (manual) {
+                showBanner(true, true, "正在检查 GitHub 更新", "请稍候片刻…", null);
+            }
+            return;
+        }
+        checkingUpdateNow = true;
+        if (manual) {
+            showBanner(true, true, "正在检查 GitHub 新版本", "连接 github.com/ken-0819/NRFR-Pro…", null);
+        }
+        updateExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                final UpdateChecker.CheckResult res = UpdateChecker.checkLatest(MainActivity.this, manual);
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        checkingUpdateNow = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        latestUpdateResult = res;
+                        updateUpdateRow();
+
+                        if (res.ok && res.hasUpdate) {
+                            String ignoredVer = OriginBackupStore.getIgnoredUpdateVersion(MainActivity.this);
+                            boolean shouldPrompt = manual || !res.latestVersion.equalsIgnoreCase(ignoredVer);
+                            if (shouldPrompt) {
+                                if (whatsNewShowing) {
+                                    pendingNewVersionDialogResult = res;
+                                } else {
+                                    showNewVersionPrompt(res);
+                                }
+                            }
+                        } else if (manual) {
+                            if (res.ok) {
+                                showBanner(true, false, "当前已是 GitHub 最新版本",
+                                        "NRFR PRO v" + res.currentVersion + "（已通过 " + res.sourceChannel + " 核验）", null);
+                            } else {
+                                showBanner(false, false, "检查更新失败", res.errorMsg, null);
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void maybePresentPendingUpdateDialog() {
+        final UpdateChecker.CheckResult pending = pendingNewVersionDialogResult;
+        if (pending == null || !pending.hasUpdate) return;
+        pendingNewVersionDialogResult = null;
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!isFinishing() && !isDestroyed()) {
+                    showNewVersionPrompt(pending);
+                }
+            }
+        }, 260L);
+    }
+
+    private void showNewVersionPrompt(UpdateChecker.CheckResult res) {
+        UpdateSheet.showNewVersionDialog(MainActivity.this, res, createUpdateActionCallback());
+    }
+
+    private void openUpdateCenterSheet() {
+        UpdateChecker.CheckResult cached = latestUpdateResult != null ? latestUpdateResult : UpdateChecker.getLastResult();
+        UpdateSheet.showUpdateCenterSheet(MainActivity.this, cached, createUpdateActionCallback());
+    }
+
+    private UpdateSheet.UpdateActionCallback createUpdateActionCallback() {
+        return new UpdateSheet.UpdateActionCallback() {
+            @Override
+            public void onCheckNowClicked() {
+                runGitHubUpdateCheck(true);
+            }
+
+            @Override
+            public void onOpenDownloadUrl(String url) {
+                openExternalUrl(url);
+            }
+
+            @Override
+            public void onOpenReleasesPage(String url) {
+                openExternalUrl(url);
+            }
+
+            @Override
+            public void onAutoCheckToggled(boolean enabled) {
+                updateUpdateRow();
+                showBanner(true, false,
+                        enabled ? "已开启自动检查更新" : "已关闭自动检查更新",
+                        enabled ? "每次打开应用将自动检测 GitHub 新版本" : "可随时在此页手动检查 GitHub 更新",
+                        null);
+            }
+
+            @Override
+            public void onIgnoreVersion(String version) {
+                OriginBackupStore.setIgnoredUpdateVersion(MainActivity.this, version);
+                showBanner(true, false, "已忽略 v" + version + " 更新提醒",
+                        "后续有更新版本时将再次提醒，也可随时在更新中心手动下载", null);
+            }
+        };
+    }
+
+    private void updateUpdateRow() {
+        if (updateRowSubTv == null || updateRowTrailingTv == null) return;
+        UpdateChecker.CheckResult res = latestUpdateResult != null ? latestUpdateResult : UpdateChecker.getLastResult();
+        boolean autoOn = OriginBackupStore.isAutoCheckUpdateEnabled(this);
+        if (res != null && res.ok && res.hasUpdate) {
+            updateRowTrailingTv.setText("新版 v" + res.latestVersion);
+            updateRowTrailingTv.setTextColor(pal.ok);
+            updateRowTrailingTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            updateRowSubTv.setText("GitHub 已发布 v" + res.latestVersion + " · 点击查看更新说明并下载");
+        } else {
+            updateRowTrailingTv.setText("v" + AppMeta.VERSION_NAME);
+            updateRowTrailingTv.setTextColor(pal.textSecondary);
+            updateRowTrailingTv.setTypeface(Typeface.DEFAULT);
+            if (res != null && res.ok) {
+                updateRowSubTv.setText("当前已是 GitHub 最新版 · 点击查看历史更新日志");
+            } else {
+                updateRowSubTv.setText(autoOn
+                        ? "启动时自动检查 GitHub 新版本 · 查看更新日志"
+                        : "已关闭自动检查 · 点击手动检查或查看更新日志");
+            }
+        }
     }
 
     private void openAutoRestoreGuide() {

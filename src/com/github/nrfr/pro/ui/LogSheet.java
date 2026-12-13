@@ -532,7 +532,8 @@ public final class LogSheet {
                 + "1. 双引擎零闪退提权：同时支持原生 Root 直连（Magisk / KernelSU / APatch，UID 0 独立进程免 Shizuku）与 Shizuku 免 Root 通道，自由一键切换。\n"
                 + "2. Apple HIG 旗舰重塑：渐变雾化顶栏、同心全圆润可拖动 SIM 滑块、自绘矢量图标、iOS 弹簧开关与悬浮液态玻璃底栏。\n"
                 + "3. 全版本与全系统自适应：兼容 Android 8–17（API 26–37+），自动识别 OriginOS / HyperOS / ColorOS / One UI / HarmonyOS / MagicOS / OxygenOS / Flyme / Pixel 并匹配专属视觉。\n"
-                + "4. 四层无痕掩埋与自动恢复：全维度 8 项 SIM 审计；Root 模式开机即零依赖直连恢复，免 Root 模式监听 Shizuku / Wi-Fi 自动补齐。\n\n"
+                + "4. 四层无痕掩埋与自动恢复：全维度 8 项 SIM 审计；Root 模式开机即零依赖直连恢复，免 Root 模式监听 Shizuku / Wi-Fi 自动补齐。\n"
+                + "5. 更新日志与 GitHub 自动更新：每次更新后首次启动自动弹出新特性弹窗，启动自动检测 GitHub 新版本并提供 APK 直链下载。\n\n"
                 + "致敬原开源项目：Ackites/Nrfr (com.github.nrfr)";
 
         final Dialog dialog = new Dialog(context, android.R.style.Theme_Translucent_NoTitleBar);
