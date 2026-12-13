@@ -219,7 +219,8 @@ public final class PrivRunner {
         // Layer 1: 深度模式覆写 SIM MCC/MNC/PNN/SPN -> 改写 getSimOperator() & CarrierId!
         if (deepMode && mccMnc.length() >= 5 && mccMnc.length() <= 6) {
             r.totalLayers++;
-            String l1Err = invokeCarrierTestOverride(subId, mccMnc, carrier, carrier);
+            String nameArg = carrier.isEmpty() ? null : carrier;
+            String l1Err = invokeCarrierTestOverride(subId, mccMnc, nameArg, nameArg);
             if (l1Err == null) {
                 r.okLayers++;
                 r.notes.add("✓ [深度层] SIM MCC/MNC & CarrierId 已掩埋为 " + mccMnc);
@@ -553,24 +554,22 @@ public final class PrivRunner {
 
         if (carrier != null && !carrier.isEmpty()) {
             String sName = (shortName == null || shortName.isEmpty()) ? carrier : shortName;
+            String pnnLong = carrier.replace(',', '，');
+            String pnnShort = sName.replace(',', '，');
+
             pb.putBoolean("carrier_name_override_bool", true);
             pb.putString("carrier_name_string", carrier);
-            pb.putBoolean("carrier_name_plmn_override_bool", true);
             pb.putBoolean("enable_carrier_display_name_resolver_bool", true);
-            // 0 = 不强制显示真实 PLMN，优先展示覆盖的 SPN/PNN
-            pb.putInt("spn_display_condition_override_int", 0);
-            pb.putStringArray("pnn_override_string_array", new String[]{carrier + "," + sName});
+            // AOSP CarrierConfigEfData 直接将此值作为 CarrierNameDisplayConditionBitmask（1=PLMN, 2=SPN, 3=PLMN|SPN）：
+            // 严禁传 0（传 0 会令 showSpn=false 且 showPlmn=false，导致 ColorOS / 一加等机型状态栏运营商名直接消失！）。
+            // 传 3 在标准 AOSP 下同时显示 PLMN/SPN 且因二者同名自动去重，在魔改 3GPP 转换 ROM 下亦保持 PLMN=true，双路永不消失。
+            pb.putInt("spn_display_condition_override_int", 3);
+            pb.putStringArray("pnn_override_string_array", new String[]{pnnLong + "," + pnnShort});
+            // AOSP CarrierDisplayNameResolver 在 efOpl 非空时进入未实现的 TODO 分支从而丢弃 PNN；
+            // 显式写入空数组（非 null）既屏蔽 SIM 原 EF_OPL，又触发 efOpl.isEmpty()==true 直接用 PNN[0] 作为 PLMN 显示名。
+            pb.putStringArray("opl_override_opl_string_array", new String[0]);
 
-            // OPL 格式严格遵循 CarrierConfigEfData.getOperatorPlmnList: "PLMN,lacStart(十进制),lacEnd(十进制),pnnIndex(1-based)"
-            List<String> oplList = new ArrayList<>();
-            for (String plmn : plmnSet) {
-                oplList.add(plmn + ",0,65534,1");
-            }
-            pb.putStringArray("opl_override_opl_string_array", oplList.toArray(new String[0]));
-
-            // Wi-Fi Calling & CDMA 显示名同步覆盖
-            pb.putBoolean("wfc_spn_override_bool", true);
-            pb.putBoolean("wfc_carrier_name_override_by_pnn_bool", true);
+            // CDMA 归属网显示名同步覆盖（不再强制 wfc_carrier_name_override_by_pnn_bool，避免兼容模式下无 PNN 导致 WFC 显示为空）
             pb.putBoolean("cdma_home_registered_plmn_name_override_bool", true);
             pb.putString("cdma_home_registered_plmn_name_string", carrier);
         }

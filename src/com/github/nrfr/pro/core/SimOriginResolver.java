@@ -484,6 +484,8 @@ public final class SimOriginResolver {
         pb.putBoolean("carrier_name_override_bool", false);
         pb.putString("carrier_name_string", restoreName == null ? "" : restoreName.trim());
         pb.putBoolean("carrier_name_plmn_override_bool", false);
+        pb.putBoolean("enable_carrier_display_name_resolver_bool", false);
+        pb.putInt("spn_display_condition_override_int", -1);
         pb.putBoolean("wfc_spn_override_bool", false);
         pb.putBoolean("wfc_carrier_name_override_by_pnn_bool", false);
         pb.putBoolean("cdma_home_registered_plmn_name_override_bool", false);

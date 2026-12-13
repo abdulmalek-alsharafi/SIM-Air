@@ -255,8 +255,7 @@ public final class SimInspector {
             ex.overridePlmn = cfg.getBoolean("carrier_name_plmn_override_bool", false);
             ex.overrideForceHome = cfg.getBoolean("force_home_network_bool", false);
             String[] pnn = cfg.getStringArray("pnn_override_string_array");
-            String[] opl = cfg.getStringArray("opl_override_opl_string_array");
-            ex.hasOplPnn = (pnn != null && pnn.length > 0) && (opl != null && opl.length > 0);
+            ex.hasOplPnn = (pnn != null && pnn.length > 0);
         }
         return ex;
     }

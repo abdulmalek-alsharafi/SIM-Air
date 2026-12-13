@@ -391,9 +391,19 @@ public final class UpdateChecker {
     public static List<ChangelogEntry> getLocalChangelog() {
         List<ChangelogEntry> list = new ArrayList<>();
         list.add(new ChangelogEntry(
-                "2.4.3",
+                "2.4.4",
                 "2026-12-13",
                 "当前版本",
+                Arrays.asList(
+                        "彻底修复一加 13 / ColorOS 15–16 等机型自定义「运营商 SPN」后状态栏与锁屏运营商名称直接消失的问题：修正 AOSP CarrierConfigEfData 的 spn_display_condition_override_int 位掩码（由错误的 0 改为 3，杜绝 showSpn=false && showPlmn=false 导致显示为空）。",
+                        "修复 AOSP CarrierDisplayNameResolver 在 OPL 非空时落入未实现 TODO 分支导致 PNN 自定义运营商名被忽略的缺陷：改为下发空 OPL 覆盖数组以强制启用 PNN 首项，并同步处理自定义名称中的逗号与留空 SPN 保护。",
+                        "移除兼容模式下会导致 Wi-Fi 通话状态栏变空的 wfc_carrier_name_override_by_pnn_bool 强覆写，并同步加固还原阶段对旧版 spn_display_condition_override_int=0 的彻底中和。"
+                )
+        ));
+        list.add(new ChangelogEntry(
+                "2.4.3",
+                "2026-12-13",
+                "精准还原",
                 Arrays.asList(
                         "彻底根治「还原后国家码自动跳回/卡在 JP」的问题：将永不被伪装污染的物理 SIM 真实 IMSI 提升为还原第一权威来源（并支持通过委派 TelephonyManager 直读），彻底拦截旧版被 44010/JP/NTT docomo 污染的本地脏备份与 SubscriptionInfo 缓存。",
                         "修复美/加/墨等 6 位 PLMN 实体卡（如 T-Mobile US 310260）在国内漫游时反推 MCC/MNC 被误截为 5 位的问题，并增强跨国家脏备份自愈与还原成功后真实快照强制锁定。",

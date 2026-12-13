@@ -181,8 +181,7 @@ public final class RootMain {
                     overridePlmn = cfg.getBoolean("carrier_name_plmn_override_bool", false);
                     overrideForceHome = cfg.getBoolean("force_home_network_bool", false);
                     String[] pnn = cfg.getStringArray("pnn_override_string_array");
-                    String[] opl = cfg.getStringArray("opl_override_opl_string_array");
-                    hasOplPnn = (pnn != null && pnn.length > 0) && (opl != null && opl.length > 0);
+                    hasOplPnn = (pnn != null && pnn.length > 0);
                 }
                 item.put("overrideIso", overrideIso);
                 item.put("overrideCarrier", overrideCarrier);
@@ -291,7 +290,8 @@ public final class RootMain {
         // Layer 1: 深度模式覆写 SIM MCC/MNC/PNN/SPN
         if (deepMode && mccMnc.length() >= 5 && mccMnc.length() <= 6) {
             totalLayers++;
-            String l1Err = invokeCarrierTestOverride(subId, mccMnc, carrier, carrier);
+            String nameArg = carrier.isEmpty() ? null : carrier;
+            String l1Err = invokeCarrierTestOverride(subId, mccMnc, nameArg, nameArg);
             if (l1Err == null) {
                 okLayers++;
                 notes.add("✓ [深度层] SIM MCC/MNC & CarrierId 已掩埋为 " + mccMnc);
