@@ -109,6 +109,9 @@ public final class SimAuditInfo {
      * 6. 非漫游状态 (!isNetworkRoaming)
      */
     public int getSimStealthScore() {
+        if (simCountryIso.isEmpty() && simOperator.isEmpty() && simOperatorName.isEmpty() && simCarrierId < 0) {
+            return 0;
+        }
         int score = 0;
         if (!simCountryIso.isEmpty() && !isCnIso(simCountryIso)) score++;
         if (!simOperator.isEmpty() && !isCnMccMnc(simOperator)) score++;
@@ -136,6 +139,7 @@ public final class SimAuditInfo {
     public String toAuditLine() {
         return "sub=" + subId
                 + " simIso=" + simCountryIso
+                + " ovIso=" + overrideIso
                 + " simOp=" + simOperator
                 + " simName=" + simOperatorName
                 + " carrierId=" + simCarrierId + "(" + simCarrierIdName + ")"

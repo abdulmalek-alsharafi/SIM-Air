@@ -5,9 +5,9 @@ package com.github.nrfr.pro.core;
  */
 public final class AppMeta {
     public static final String APP_NAME = "NRFR PRO";
-    public static final String VERSION_NAME = "2.4.4";
+    public static final String VERSION_NAME = "2.4.5";
     public static final String VERSION_SHORT = "2.4";
-    public static final int VERSION_CODE = 30;
+    public static final int VERSION_CODE = 31;
     public static final String PACKAGE_NAME = "com.github.nrfr.pro";
     public static final String GITHUB_REPO_NAME = "NRFR Pro";
     public static final String GITHUB_REPO_URL = "https://github.com/ken-0819/NRFR-Pro";

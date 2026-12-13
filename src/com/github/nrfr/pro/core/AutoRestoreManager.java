@@ -144,8 +144,10 @@ public final class AutoRestoreManager {
         }
 
         long nowElapsed = SystemClock.elapsedRealtime();
-        if (!forceBypassCooldown && ((nowElapsed - lastRunElapsedMs) < MIN_COOLDOWN_MS
-                || (lastManualResetElapsedMs > 0L && (nowElapsed - lastManualResetElapsedMs) < MIN_COOLDOWN_MS))) {
+        boolean manualResetCooling = lastManualResetElapsedMs > 0L
+                && (nowElapsed - lastManualResetElapsedMs) < MIN_COOLDOWN_MS;
+        long runCooldown = "sim_loaded".equals(trigger) ? 2_500L : MIN_COOLDOWN_MS;
+        if (!forceBypassCooldown && (manualResetCooling || (lastRunElapsedMs > 0L && (nowElapsed - lastRunElapsedMs) < runCooldown))) {
             return new RunOutcome(RunOutcome.STATUS_SKIPPED_BUSY_OR_COOLDOWN, null);
         }
 
@@ -177,17 +179,17 @@ public final class AutoRestoreManager {
                 return new RunOutcome(RunOutcome.STATUS_WAITING_SHIZUKU, null);
             }
 
-            // 2. 扫描 SIM（开机早期 SIM 可能还未完成就绪，做短暂等待）
+            // 2. 扫描 SIM 并确认卡已完成加载（避免开机/切飞行模式未就绪时抢跑导致 Layer1/Layer2 空跑并误占冷却）
             List<SimAuditInfo> sims = SimInspector.scanAllSims(appCtx);
-            if (sims.isEmpty()) {
+            if (sims.isEmpty() || !hasAnyReadyGuardedSim(appCtx, sims)) {
                 for (int i = 0; i < 6; i++) {
                     sleepQuiet(1200);
                     sims = SimInspector.scanAllSims(appCtx);
-                    if (!sims.isEmpty()) break;
+                    if (!sims.isEmpty() && hasAnyReadyGuardedSim(appCtx, sims)) break;
                 }
             }
-            if (sims.isEmpty()) {
-                LogStore.warn("[AUTO:" + trigger + "] SIM 卡尚未就绪，预约延迟重试");
+            if (sims.isEmpty() || !hasAnyReadyGuardedSim(appCtx, sims)) {
+                LogStore.warn("[AUTO:" + trigger + "] SIM 卡尚未完成加载，预约延迟重试并等待 SIM_STATE_CHANGED");
                 scheduleRetryJobs(appCtx);
                 return new RunOutcome(RunOutcome.STATUS_NO_SIM_READY, null);
             }
@@ -197,11 +199,11 @@ public final class AutoRestoreManager {
                 OriginBackupStore.backupIfAbsent(appCtx, s);
             }
 
-            // 3. 逐卡比对漂移状态（幂等检查：只恢复已经失效/漂移的卡槽）
+            // 3. 逐卡比对漂移状态（幂等检查：只恢复已就绪且失效/漂移的卡槽）
             List<OriginBackupStore.ActiveProfile> needRestoreList = new ArrayList<>();
             for (SimAuditInfo sim : sims) {
                 OriginBackupStore.ActiveProfile profile = OriginBackupStore.getActiveProfile(appCtx, sim.subId);
-                if (profile != null && needsRestore(sim, profile)) {
+                if (profile != null && SimInspector.isSimReadyForApply(appCtx, sim) && needsRestore(sim, profile)) {
                     needRestoreList.add(new OriginBackupStore.ActiveProfile(
                             sim.subId,
                             sim.slotIndex,
@@ -459,6 +461,19 @@ public final class AutoRestoreManager {
                 }
             }
         });
+    }
+
+    private static boolean hasAnyReadyGuardedSim(Context ctx, List<SimAuditInfo> sims) {
+        if (sims == null || sims.isEmpty()) return false;
+        boolean foundGuarded = false;
+        for (SimAuditInfo s : sims) {
+            if (s == null || s.subId <= 0) continue;
+            if (OriginBackupStore.getActiveProfile(ctx, s.subId) != null) {
+                foundGuarded = true;
+                if (SimInspector.isSimReadyForApply(ctx, s)) return true;
+            }
+        }
+        return !foundGuarded;
     }
 
     private static void sleepQuiet(long ms) {

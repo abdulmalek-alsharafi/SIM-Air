@@ -1,9 +1,11 @@
 package com.github.nrfr.pro.core;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PersistableBundle;
+import android.telephony.CarrierConfigManager;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
@@ -13,7 +15,9 @@ import com.github.nrfr.pro.priv.RootShell;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -28,6 +32,8 @@ public final class SimInspector {
     private static final class PrivExtraAudit {
         String subDisp = "";
         String subCarrier = "";
+        String subCountryIso = "";
+        String subMccMnc = "";
         String overrideIso = "";
         String overrideCarrier = "";
         boolean overridePlmn = false;
@@ -51,14 +57,32 @@ public final class SimInspector {
             }
         } catch (Throwable ignored) {}
 
+        Map<Integer, Integer> slotToSub = new LinkedHashMap<>();
+        List<SubscriptionInfo> activeSubList = queryActiveSubscriptionList(context);
+        if (activeSubList != null) {
+            for (SubscriptionInfo si : activeSubList) {
+                if (si == null) continue;
+                int sIdx = si.getSimSlotIndex();
+                int sId = si.getSubscriptionId();
+                if (sIdx >= 0 && sId > 0) {
+                    slotToSub.put(sIdx, sId);
+                }
+            }
+        }
+        for (int slot = 0; slot < maxSlots; slot++) {
+            if (!slotToSub.containsKey(slot)) {
+                int subId = resolveSubId(slot);
+                if (subId > 0) {
+                    slotToSub.put(slot, subId);
+                }
+            }
+        }
+
         List<int[]> activePairs = new ArrayList<>();
         List<Integer> subIds = new ArrayList<>();
-        for (int slot = 0; slot < maxSlots; slot++) {
-            int subId = resolveSubId(slot);
-            if (subId > 0) {
-                activePairs.add(new int[]{slot, subId});
-                subIds.add(subId);
-            }
+        for (Map.Entry<Integer, Integer> e : slotToSub.entrySet()) {
+            activePairs.add(new int[]{e.getKey(), e.getValue()});
+            subIds.add(e.getValue());
         }
         if (activePairs.isEmpty()) return result;
 
@@ -150,20 +174,49 @@ public final class SimInspector {
             }
         }
 
+        // HyperOS 3 / MIUI 隐私保护或空白通行证拦截 TelephonyManager 时，直读底层 SystemProperties 兜底
+        int phoneId = resolvePhoneId(subId, slotIndex);
+        if (simIso.isEmpty()) simIso = readTelephonyProp(phoneId, slotIndex, "gsm.sim.operator.iso-country");
+        if (simOp.isEmpty()) simOp = readTelephonyProp(phoneId, slotIndex, "gsm.sim.operator.numeric");
+        if (simOpName.isEmpty()) simOpName = readTelephonyProp(phoneId, slotIndex, "gsm.sim.operator.alpha");
+        if (netIso.isEmpty()) netIso = readTelephonyProp(phoneId, slotIndex, "gsm.operator.iso-country");
+        if (netOp.isEmpty()) netOp = readTelephonyProp(phoneId, slotIndex, "gsm.operator.numeric");
+        if (netOpName.isEmpty()) netOpName = readTelephonyProp(phoneId, slotIndex, "gsm.operator.alpha");
+
         PrivExtraAudit extra = preloadedExtra;
         if (extra == null && allowLivePrivQuery) {
-            if (shouldUseRootForInspect(context)) {
+            if (hasDelegatedPhonePerm(context)) {
+                extra = queryExtraDelegated(context, subId);
+            }
+            if (extra == null && shouldUseRootForInspect(context)) {
                 List<Integer> single = new ArrayList<>(1);
                 single.add(subId);
                 Map<Integer, PrivExtraAudit> map = queryExtraViaRootBatch(context, single);
                 if (map != null) extra = map.get(subId);
             }
-            if (extra == null && isShizukuUsable()) {
-                extra = queryExtraViaShizuku(context, subId);
+            if ((extra == null || (extra.subDisp.isEmpty() && extra.overrideIso.isEmpty())) && isShizukuUsable()) {
+                PrivExtraAudit shExtra = queryExtraViaShizuku(context, subId);
+                if (extra == null) {
+                    extra = shExtra;
+                } else if (shExtra != null) {
+                    if (extra.subDisp.isEmpty()) extra.subDisp = shExtra.subDisp;
+                    if (extra.subCarrier.isEmpty()) extra.subCarrier = shExtra.subCarrier;
+                    if (extra.subCountryIso.isEmpty()) extra.subCountryIso = shExtra.subCountryIso;
+                    if (extra.subMccMnc.isEmpty()) extra.subMccMnc = shExtra.subMccMnc;
+                    if (extra.overrideIso.isEmpty()) extra.overrideIso = shExtra.overrideIso;
+                    if (extra.overrideCarrier.isEmpty()) extra.overrideCarrier = shExtra.overrideCarrier;
+                    if (!extra.hasOplPnn) extra.hasOplPnn = shExtra.hasOplPnn;
+                }
             }
         }
         if (extra == null) {
             extra = new PrivExtraAudit();
+        }
+        if (simIso.isEmpty() && !extra.subCountryIso.isEmpty()) {
+            simIso = extra.subCountryIso;
+        }
+        if (simOp.isEmpty() && !extra.subMccMnc.isEmpty()) {
+            simOp = extra.subMccMnc;
         }
 
         return new SimAuditInfo(
@@ -242,22 +295,213 @@ public final class SimInspector {
     private static PrivExtraAudit queryExtraViaShizuku(Context context, int subId) {
         PrivExtraAudit ex = new PrivExtraAudit();
         SubscriptionInfo subInfo = querySubscriptionInfoViaShizuku(context, subId);
-        if (subInfo != null) {
-            if (subInfo.getDisplayName() != null) ex.subDisp = subInfo.getDisplayName().toString();
-            if (subInfo.getCarrierName() != null) ex.subCarrier = subInfo.getCarrierName().toString();
-        }
+        fillSubInfoExtra(ex, subInfo);
         PersistableBundle cfg = queryCarrierConfigViaShizuku(context, subId);
-        if (cfg != null) {
-            ex.overrideIso = nonNull(cfg.getString("sim_country_iso_override_string"));
-            if (cfg.getBoolean("carrier_name_override_bool", false)) {
-                ex.overrideCarrier = nonNull(cfg.getString("carrier_name_string"));
-            }
-            ex.overridePlmn = cfg.getBoolean("carrier_name_plmn_override_bool", false);
-            ex.overrideForceHome = cfg.getBoolean("force_home_network_bool", false);
-            String[] pnn = cfg.getStringArray("pnn_override_string_array");
-            ex.hasOplPnn = (pnn != null && pnn.length > 0);
-        }
+        fillCarrierConfigExtra(ex, cfg);
         return ex;
+    }
+
+    private static PrivExtraAudit queryExtraDelegated(Context context, int subId) {
+        PrivExtraAudit ex = new PrivExtraAudit();
+        SubscriptionInfo subInfo = querySubscriptionInfoDelegated(context, subId);
+        fillSubInfoExtra(ex, subInfo);
+        PersistableBundle cfg = queryCarrierConfigDelegated(context, subId);
+        fillCarrierConfigExtra(ex, cfg);
+        return ex;
+    }
+
+    private static void fillSubInfoExtra(PrivExtraAudit ex, SubscriptionInfo subInfo) {
+        if (subInfo == null) return;
+        if (subInfo.getDisplayName() != null) ex.subDisp = subInfo.getDisplayName().toString();
+        if (subInfo.getCarrierName() != null) ex.subCarrier = subInfo.getCarrierName().toString();
+        if (subInfo.getCountryIso() != null) ex.subCountryIso = subInfo.getCountryIso().trim().toLowerCase(Locale.ROOT);
+        ex.subMccMnc = SimOriginResolver.extractMccMncFromSubInfo(subInfo);
+    }
+
+    private static void fillCarrierConfigExtra(PrivExtraAudit ex, PersistableBundle cfg) {
+        if (cfg == null) return;
+        ex.overrideIso = nonNull(cfg.getString("sim_country_iso_override_string"));
+        if (cfg.getBoolean("carrier_name_override_bool", false)) {
+            ex.overrideCarrier = nonNull(cfg.getString("carrier_name_string"));
+        }
+        ex.overridePlmn = cfg.getBoolean("carrier_name_plmn_override_bool", false);
+        ex.overrideForceHome = cfg.getBoolean("force_home_network_bool", false);
+        String[] pnn = cfg.getStringArray("pnn_override_string_array");
+        ex.hasOplPnn = (pnn != null && pnn.length > 0);
+    }
+
+    public static boolean hasDelegatedPhonePerm(Context context) {
+        if (context == null) return false;
+        try {
+            return context.checkSelfPermission("android.permission.MODIFY_PHONE_STATE") == PackageManager.PERMISSION_GRANTED
+                    || context.checkSelfPermission("android.permission.READ_PRIVILEGED_PHONE_STATE") == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static int resolvePhoneId(int subId, int fallbackSlotIndex) {
+        try {
+            Method m = SubscriptionManager.class.getMethod("getPhoneId", int.class);
+            Object r = m.invoke(null, subId);
+            if (r instanceof Integer && ((Integer) r) >= 0) {
+                return (Integer) r;
+            }
+        } catch (Throwable ignored) {}
+        return Math.max(0, fallbackSlotIndex);
+    }
+
+    public static String readTelephonyProp(int phoneId, int fallbackSlotIndex, String propName) {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Method get = sp.getMethod("get", String.class, String.class);
+            String raw = (String) get.invoke(null, propName, "");
+            if (raw == null || raw.isEmpty()) return "";
+            String[] parts = raw.split(",", -1);
+            if (phoneId >= 0 && phoneId < parts.length && !parts[phoneId].trim().isEmpty()) {
+                return parts[phoneId].trim();
+            }
+            if (fallbackSlotIndex >= 0 && fallbackSlotIndex < parts.length && !parts[fallbackSlotIndex].trim().isEmpty()) {
+                return parts[fallbackSlotIndex].trim();
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    public static String getSimStateLabel(Context context, int slotIndex) {
+        try {
+            TelephonyManager tm = context != null
+                    ? (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE) : null;
+            if (tm != null && Build.VERSION.SDK_INT >= 26) {
+                int st = tm.getSimState(slotIndex);
+                if (st == TelephonyManager.SIM_STATE_READY) return "READY";
+                if (st == TelephonyManager.SIM_STATE_ABSENT) return "ABSENT";
+                if (st == TelephonyManager.SIM_STATE_NOT_READY) return "NOT_READY";
+                if (st == TelephonyManager.SIM_STATE_PIN_REQUIRED) return "PIN_REQUIRED";
+                if (st == TelephonyManager.SIM_STATE_PUK_REQUIRED) return "PUK_REQUIRED";
+                if (st == TelephonyManager.SIM_STATE_CARD_IO_ERROR) return "IO_ERROR";
+                if (st == TelephonyManager.SIM_STATE_CARD_RESTRICTED) return "RESTRICTED";
+                if (st == TelephonyManager.SIM_STATE_UNKNOWN) return "UNKNOWN";
+                return "STATE_" + st;
+            }
+        } catch (Throwable ignored) {}
+        String prop = readTelephonyProp(slotIndex, slotIndex, "gsm.sim.state");
+        return prop.isEmpty() ? "UNKNOWN" : prop;
+    }
+
+    public static boolean isSimReadyForApply(Context context, SimAuditInfo sim) {
+        if (sim == null || sim.subId <= 0) return false;
+        if (!sim.simOperator.isEmpty() || !sim.simCountryIso.isEmpty()) return true;
+        String st = getSimStateLabel(context, sim.slotIndex);
+        return "READY".equalsIgnoreCase(st) || "LOADED".equalsIgnoreCase(st);
+    }
+
+    public static PersistableBundle queryCarrierConfigDelegated(Context context, int subId) {
+        if (context == null) return null;
+        try {
+            CarrierConfigManager ccm = (CarrierConfigManager) context.getSystemService(Context.CARRIER_CONFIG_SERVICE);
+            if (ccm != null) {
+                PersistableBundle b = ccm.getConfigForSubId(subId);
+                if (b != null && !b.isEmpty()) return b;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            IBinder raw = getCarrierConfigBinder();
+            if (raw != null) {
+                Class<?> stub = Class.forName("com.android.internal.telephony.ICarrierConfigLoader$Stub");
+                Object loader = stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
+                if (loader != null) {
+                    String[] pkgs = new String[]{context.getPackageName(), "com.android.shell", "android", null};
+                    for (String pkg : pkgs) {
+                        try {
+                            Method m = loader.getClass().getMethod("getConfigForSubIdWithFeature", int.class, String.class, String.class);
+                            Object r = m.invoke(loader, subId, pkg, null);
+                            if (r instanceof PersistableBundle && !((PersistableBundle) r).isEmpty()) return (PersistableBundle) r;
+                        } catch (Throwable ignored) {}
+                        try {
+                            Method m = loader.getClass().getMethod("getConfigForSubId", int.class, String.class);
+                            Object r = m.invoke(loader, subId, pkg);
+                            if (r instanceof PersistableBundle && !((PersistableBundle) r).isEmpty()) return (PersistableBundle) r;
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    public static SubscriptionInfo querySubscriptionInfoDelegated(Context context, int subId) {
+        if (context == null) return null;
+        try {
+            SubscriptionManager sm = (SubscriptionManager) context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+            if (sm != null) {
+                SubscriptionInfo si = sm.getActiveSubscriptionInfo(subId);
+                if (si != null) return si;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            IBinder raw = getSystemServiceBinder("isub");
+            if (raw != null) {
+                Class<?> stub = Class.forName("com.android.internal.telephony.ISub$Stub");
+                Object isub = stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
+                if (isub != null) {
+                    String[] pkgs = new String[]{context.getPackageName(), "com.android.shell", "android", null};
+                    for (String pkg : pkgs) {
+                        try {
+                            Method m = isub.getClass().getMethod("getActiveSubscriptionInfo", int.class, String.class, String.class);
+                            Object r = m.invoke(isub, subId, pkg, null);
+                            if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
+                        } catch (Throwable ignored) {}
+                        try {
+                            Method m = isub.getClass().getMethod("getActiveSubscriptionInfo", int.class, String.class);
+                            Object r = m.invoke(isub, subId, pkg);
+                            if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<SubscriptionInfo> queryActiveSubscriptionList(Context context) {
+        if (context == null) return null;
+        if (hasDelegatedPhonePerm(context)) {
+            try {
+                SubscriptionManager sm = (SubscriptionManager) context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+                if (sm != null) {
+                    List<SubscriptionInfo> list = sm.getActiveSubscriptionInfoList();
+                    if (list != null && !list.isEmpty()) return list;
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (isShizukuUsable()) {
+            try {
+                IBinder raw = getSystemServiceBinder("isub");
+                if (raw != null) {
+                    IBinder wrapped = new ShizukuBinderWrapper(raw);
+                    Class<?> stub = Class.forName("com.android.internal.telephony.ISub$Stub");
+                    Object isub = stub.getMethod("asInterface", IBinder.class).invoke(null, wrapped);
+                    if (isub != null) {
+                        String[] pkgs = getShizukuCallingPackages(context);
+                        for (String pkg : pkgs) {
+                            try {
+                                Method m = isub.getClass().getMethod("getActiveSubscriptionInfoList", String.class, String.class, boolean.class);
+                                Object r = m.invoke(isub, pkg, null, true);
+                                if (r instanceof List && !((List<?>) r).isEmpty()) return (List<SubscriptionInfo>) r;
+                            } catch (Throwable ignored) {}
+                            try {
+                                Method m = isub.getClass().getMethod("getActiveSubscriptionInfoList", String.class, String.class);
+                                Object r = m.invoke(isub, pkg, null);
+                                if (r instanceof List && !((List<?>) r).isEmpty()) return (List<SubscriptionInfo>) r;
+                            } catch (Throwable ignored) {}
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        return null;
     }
 
     public static IBinder getSystemServiceBinder(String name) {

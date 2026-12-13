@@ -213,8 +213,16 @@ public final class PrivRunner {
             String iso, String carrier, String shortName, String mccMnc, boolean deepMode
     ) {
         SingleApplyOutcome r = new SingleApplyOutcome();
+        int phoneId = resolvePhoneId(subId, slotIndex);
         r.before = SimInspector.inspectSim(context, slotIndex, subId);
         LogStore.audit("BEFORE " + r.before.toAuditLine());
+        if (r.before.simCountryIso.isEmpty() && r.before.simOperator.isEmpty()) {
+            String simSt = SimInspector.getSimStateLabel(context, slotIndex);
+            String pIso = SimInspector.readTelephonyProp(phoneId, slotIndex, "gsm.sim.operator.iso-country");
+            String pOp = SimInspector.readTelephonyProp(phoneId, slotIndex, "gsm.sim.operator.numeric");
+            LogStore.warn("SIM 诊断 slot=" + slotIndex + " phoneId=" + phoneId + " sub=" + subId
+                    + " state=" + simSt + " propIso=" + fmtVal(pIso) + " propOp=" + fmtVal(pOp));
+        }
 
         // Layer 1: 深度模式覆写 SIM MCC/MNC/PNN/SPN -> 改写 getSimOperator() & CarrierId!
         if (deepMode && mccMnc.length() >= 5 && mccMnc.length() <= 6) {
@@ -240,7 +248,25 @@ public final class PrivRunner {
         if (l2Err == null) {
             r.coreOk = true;
             r.okLayers++;
-            r.notes.add("✓ [配置层] CarrierConfig 全维度覆写 (" + pb.size() + " 项键) 已生效");
+            // 针对澎湃OS 3 / 高版本 Android 静默吞掉 persistent=true 的情况：主动回读校验，未命中则自动降级 persistent=false + 直连 Binder
+            if (iso.length() == 2) {
+                sleepQuiet(180);
+                PersistableBundle verifyCfg = SimInspector.queryCarrierConfigDelegated(context, subId);
+                String rbIso = verifyCfg != null ? verifyCfg.getString("sim_country_iso_override_string", "") : "";
+                if (!iso.equalsIgnoreCase(rbIso)) {
+                    LogStore.warn("Layer2 持久化覆写回读未命中 (readIso=" + fmtVal(rbIso)
+                            + ", target=" + iso + ")，自动降级运行时覆写 (persistent=false) + 直连 Binder");
+                    String mErr = invokeCarrierConfigViaManager(context, subId, pb, false, null);
+                    String bErr = invokeCarrierConfigViaBinder(subId, pb, false, null);
+                    invokeUpdateConfigForPhoneId(phoneId, "LOADED");
+                    sleepQuiet(180);
+                    PersistableBundle verifyCfg2 = SimInspector.queryCarrierConfigDelegated(context, subId);
+                    String rbIso2 = verifyCfg2 != null ? verifyCfg2.getString("sim_country_iso_override_string", "") : "";
+                    LogStore.info("Layer2 降级回读结果 readIso=" + fmtVal(rbIso2)
+                            + " (mgr=" + (mErr == null ? "OK" : mErr) + ", binder=" + (bErr == null ? "OK" : bErr) + ")");
+                }
+            }
+            r.notes.add("✓ [配置层] CarrierConfig 全维度覆写 (" + pb.size() + " 项键) 已下发");
             LogStore.ok("Layer2(CarrierConfig) OK keys=" + pb.size());
         } else {
             r.coreErr = l2Err;
@@ -277,6 +303,21 @@ public final class PrivRunner {
         }
 
         r.after = waitForRefresh(context, slotIndex, subId, ACTION_SET, iso, mccMnc, deepMode);
+        if (r.coreOk && iso.length() == 2 && !iso.equalsIgnoreCase(r.after.simCountryIso)) {
+            invokeUpdateConfigForPhoneId(phoneId, "LOADED");
+            sleepQuiet(250);
+            r.after = SimInspector.inspectSim(context, slotIndex, subId);
+        }
+        if (r.coreOk && iso.length() == 2 && !iso.equalsIgnoreCase(r.after.simCountryIso)) {
+            String simSt = SimInspector.getSimStateLabel(context, slotIndex);
+            if (!"READY".equalsIgnoreCase(simSt) && !"LOADED".equalsIgnoreCase(simSt)) {
+                r.notes.add("! [状态提示] SIM 当前状态为 " + simSt + "（尚未加载完成），等待卡就绪或开关飞行模式后将自动补齐");
+            } else if (!iso.equalsIgnoreCase(r.after.overrideIso)) {
+                r.notes.add("! [系统拦截] 系统未回读到目标国家码（澎湃OS 3 / 部分 Android 16+ ROM 可能拦截 Shell 层覆写，请确认开启「USB 调试(安全设置)」或改用「原生 Root」模式）");
+            } else {
+                r.notes.add("· [生效提示] CarrierConfig 已写入 (" + r.after.overrideIso + ")，如未即时刷新可开关飞行模式 3 秒");
+            }
+        }
         LogStore.audit("AFTER  " + r.after.toAuditLine());
         return r;
     }

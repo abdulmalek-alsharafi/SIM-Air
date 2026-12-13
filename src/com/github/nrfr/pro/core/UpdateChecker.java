@@ -391,9 +391,19 @@ public final class UpdateChecker {
     public static List<ChangelogEntry> getLocalChangelog() {
         List<ChangelogEntry> list = new ArrayList<>();
         list.add(new ChangelogEntry(
-                "2.4.4",
+                "2.4.5",
                 "2026-12-13",
                 "当前版本",
+                Arrays.asList(
+                        "专项适配小米澎湃OS 3（HyperOS 3 / Android 16）：修复审计读取被 MIUI 隐私保护/空白通行证或 Shell 限制拦截导致全字段显示为空的问题，新增底层 SystemProperties 直读兜底与委派权限直读 SubscriptionInfo / CarrierConfig。",
+                        "新增 Layer 2 CarrierConfig 写入后主动回读核验：若澎湃OS 3 等高版本 ROM 静默丢弃 persistent=true 持久化覆写，自动立即降级补发 persistent=false 运行时覆写 + 直连 ICarrierConfigLoader Binder 并强制触发 updateConfigForPhoneId 刷新。",
+                        "修复自动恢复在 SIM 未完成加载时抢跑空写并触发 10 秒冷却吞掉真正 SIM_STATE_CHANGED (LOADED) 广播的缺陷，同时修复未就绪 SIM 误计 3/6 分并在日志中新增 ovIso / SIM 状态诊断字段。"
+                )
+        ));
+        list.add(new ChangelogEntry(
+                "2.4.4",
+                "2026-12-13",
+                "状态栏修复",
                 Arrays.asList(
                         "彻底修复一加 13 / ColorOS 15–16 等机型自定义「运营商 SPN」后状态栏与锁屏运营商名称直接消失的问题：修正 AOSP CarrierConfigEfData 的 spn_display_condition_override_int 位掩码（由错误的 0 改为 3，杜绝 showSpn=false && showPlmn=false 导致显示为空）。",
                         "修复 AOSP CarrierDisplayNameResolver 在 OPL 非空时落入未实现 TODO 分支导致 PNN 自定义运营商名被忽略的缺陷：改为下发空 OPL 覆盖数组以强制启用 PNN 首项，并同步处理自定义名称中的逗号与留空 SPN 保护。",
