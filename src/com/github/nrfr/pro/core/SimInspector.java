@@ -8,16 +8,32 @@ import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
 import com.github.nrfr.pro.model.SimAuditInfo;
+import com.github.nrfr.pro.priv.PrivMode;
+import com.github.nrfr.pro.priv.RootShell;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import rikka.shizuku.Shizuku;
 import rikka.shizuku.ShizukuBinderWrapper;
 
 /**
- * 全维度 SIM 卡与网络信号实时审计器（自动兼容 Android 8 - 17）。
+ * 全维度 SIM 卡与网络信号实时审计器（自动兼容 Android 8 - 17，支持 Shizuku 与原生 Root 双通道审计）。
  */
 public final class SimInspector {
+
+    private static final class PrivExtraAudit {
+        String subDisp = "";
+        String subCarrier = "";
+        String overrideIso = "";
+        String overrideCarrier = "";
+        boolean overridePlmn = false;
+        boolean overrideForceHome = false;
+        boolean hasOplPnn = false;
+    }
 
     private SimInspector() {}
 
@@ -35,13 +51,30 @@ public final class SimInspector {
             }
         } catch (Throwable ignored) {}
 
+        List<int[]> activePairs = new ArrayList<>();
+        List<Integer> subIds = new ArrayList<>();
         for (int slot = 0; slot < maxSlots; slot++) {
             int subId = resolveSubId(slot);
             if (subId > 0) {
-                SimAuditInfo info = inspectSim(context, slot, subId);
-                if (info != null) {
-                    result.add(info);
-                }
+                activePairs.add(new int[]{slot, subId});
+                subIds.add(subId);
+            }
+        }
+        if (activePairs.isEmpty()) return result;
+
+        // 若当前走原生 Root 通道（或 Shizuku 未就绪但 Root 可用），一次性批量查询所有卡槽，避免多次 fork su
+        Map<Integer, PrivExtraAudit> rootBatchExtras = null;
+        if (shouldUseRootForInspect(context)) {
+            rootBatchExtras = queryExtraViaRootBatch(context, subIds);
+        }
+
+        for (int[] pair : activePairs) {
+            int slot = pair[0];
+            int subId = pair[1];
+            PrivExtraAudit preloaded = rootBatchExtras != null ? rootBatchExtras.get(subId) : null;
+            SimAuditInfo info = inspectSimInternal(context, slot, subId, preloaded, rootBatchExtras == null);
+            if (info != null) {
+                result.add(info);
             }
         }
         return result;
@@ -65,6 +98,21 @@ public final class SimInspector {
     }
 
     public static SimAuditInfo inspectSim(Context context, int slotIndex, int subId) {
+        return inspectSimInternal(context, slotIndex, subId, null, true);
+    }
+
+    /** 仅读取标准 TelephonyManager 字段（不触发 su/Shizuku IPC），供高频轮询使用 */
+    public static SimAuditInfo inspectSimBasic(Context context, int slotIndex, int subId) {
+        return inspectSimInternal(context, slotIndex, subId, new PrivExtraAudit(), false);
+    }
+
+    private static SimAuditInfo inspectSimInternal(
+            Context context,
+            int slotIndex,
+            int subId,
+            PrivExtraAudit preloadedExtra,
+            boolean allowLivePrivQuery
+    ) {
         TelephonyManager baseTm = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
         TelephonyManager subTm = null;
         if (baseTm != null) {
@@ -102,32 +150,20 @@ public final class SimInspector {
             }
         }
 
-        // 通过 Shizuku 读取 SubscriptionInfo（免 READ_PHONE_STATE 也能拿全）
-        String subDisp = "";
-        String subCarrier = "";
-        SubscriptionInfo subInfo = querySubscriptionInfoViaShizuku(context, subId);
-        if (subInfo != null) {
-            if (subInfo.getDisplayName() != null) subDisp = subInfo.getDisplayName().toString();
-            if (subInfo.getCarrierName() != null) subCarrier = subInfo.getCarrierName().toString();
-        }
-
-        // 读取 CarrierConfig 覆盖项
-        String overrideIso = "";
-        String overrideCarrier = "";
-        boolean overridePlmn = false;
-        boolean overrideForceHome = false;
-        boolean hasOplPnn = false;
-        PersistableBundle cfg = queryCarrierConfigViaShizuku(context, subId);
-        if (cfg != null) {
-            overrideIso = nonNull(cfg.getString("sim_country_iso_override_string"));
-            if (cfg.getBoolean("carrier_name_override_bool", false)) {
-                overrideCarrier = nonNull(cfg.getString("carrier_name_string"));
+        PrivExtraAudit extra = preloadedExtra;
+        if (extra == null && allowLivePrivQuery) {
+            if (shouldUseRootForInspect(context)) {
+                List<Integer> single = new ArrayList<>(1);
+                single.add(subId);
+                Map<Integer, PrivExtraAudit> map = queryExtraViaRootBatch(context, single);
+                if (map != null) extra = map.get(subId);
             }
-            overridePlmn = cfg.getBoolean("carrier_name_plmn_override_bool", false);
-            overrideForceHome = cfg.getBoolean("force_home_network_bool", false);
-            String[] pnn = cfg.getStringArray("pnn_override_string_array");
-            String[] opl = cfg.getStringArray("opl_override_opl_string_array");
-            hasOplPnn = (pnn != null && pnn.length > 0) && (opl != null && opl.length > 0);
+            if (extra == null && isShizukuUsable()) {
+                extra = queryExtraViaShizuku(context, subId);
+            }
+        }
+        if (extra == null) {
+            extra = new PrivExtraAudit();
         }
 
         return new SimAuditInfo(
@@ -142,14 +178,87 @@ public final class SimInspector {
                 netOp,
                 netOpName,
                 roaming,
-                subDisp,
-                subCarrier,
-                overrideIso,
-                overrideCarrier,
-                overridePlmn,
-                overrideForceHome,
-                hasOplPnn
+                extra.subDisp,
+                extra.subCarrier,
+                extra.overrideIso,
+                extra.overrideCarrier,
+                extra.overridePlmn,
+                extra.overrideForceHome,
+                extra.hasOplPnn
         );
+    }
+
+    private static boolean shouldUseRootForInspect(Context context) {
+        if (context == null) return false;
+        PrivMode mode = OriginBackupStore.getPrivMode(context);
+        if (mode == PrivMode.ROOT) {
+            return RootShell.isRootUsableQuietly(context);
+        }
+        if (mode == PrivMode.SHIZUKU) {
+            return false;
+        }
+        // AUTO：Shizuku 可用时优先用 Shizuku（免 fork 更省开销），否则回退已授权的 Root
+        if (isShizukuUsable()) return false;
+        return RootShell.isRootUsableQuietly(context);
+    }
+
+    private static Map<Integer, PrivExtraAudit> queryExtraViaRootBatch(Context context, List<Integer> subIds) {
+        if (subIds == null || subIds.isEmpty()) return null;
+        try {
+            JSONObject req = new JSONObject();
+            req.put("cmd", "inspect");
+            JSONArray arr = new JSONArray();
+            for (Integer id : subIds) {
+                if (id != null && id > 0) arr.put(id.intValue());
+            }
+            req.put("subIds", arr);
+
+            JSONObject resp = RootShell.callRootMain(context, req, 7_000L);
+            if (resp == null || !resp.optBoolean("ok", false)) return null;
+            JSONObject items = resp.optJSONObject("items");
+            if (items == null) return null;
+
+            Map<Integer, PrivExtraAudit> out = new HashMap<>();
+            for (Integer id : subIds) {
+                if (id == null || id <= 0) continue;
+                JSONObject it = items.optJSONObject(String.valueOf(id));
+                if (it == null) continue;
+                PrivExtraAudit ex = new PrivExtraAudit();
+                ex.subDisp = nonNull(it.optString("subDisplayName", ""));
+                ex.subCarrier = nonNull(it.optString("subCarrierName", ""));
+                ex.overrideIso = nonNull(it.optString("overrideIso", ""));
+                ex.overrideCarrier = nonNull(it.optString("overrideCarrier", ""));
+                ex.overridePlmn = it.optBoolean("overridePlmn", false);
+                ex.overrideForceHome = it.optBoolean("overrideForceHome", false);
+                ex.hasOplPnn = it.optBoolean("hasOplPnn", false);
+                out.put(id, ex);
+            }
+            return out;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static PrivExtraAudit queryExtraViaShizuku(Context context, int subId) {
+        PrivExtraAudit ex = new PrivExtraAudit();
+        SubscriptionInfo subInfo = querySubscriptionInfoViaShizuku(context, subId);
+        if (subInfo != null) {
+            if (subInfo.getDisplayName() != null) ex.subDisp = subInfo.getDisplayName().toString();
+            if (subInfo.getCarrierName() != null) ex.subCarrier = subInfo.getCarrierName().toString();
+        }
+        PersistableBundle cfg = queryCarrierConfigViaShizuku(context, subId);
+        if (cfg != null) {
+            ex.overrideIso = nonNull(cfg.getString("sim_country_iso_override_string"));
+            if (cfg.getBoolean("carrier_name_override_bool", false)) {
+                ex.overrideCarrier = nonNull(cfg.getString("carrier_name_string"));
+            }
+            ex.overridePlmn = cfg.getBoolean("carrier_name_plmn_override_bool", false);
+            ex.overrideForceHome = cfg.getBoolean("force_home_network_bool", false);
+            String[] pnn = cfg.getStringArray("pnn_override_string_array");
+            String[] opl = cfg.getStringArray("opl_override_opl_string_array");
+            ex.hasOplPnn = (pnn != null && pnn.length > 0) && (opl != null && opl.length > 0);
+        }
+        return ex;
     }
 
     public static IBinder getSystemServiceBinder(String name) {

@@ -19,6 +19,7 @@ import com.github.nrfr.pro.R;
 import com.github.nrfr.pro.model.SimAuditInfo;
 import com.github.nrfr.pro.model.StealthResult;
 import com.github.nrfr.pro.priv.PrivClient;
+import com.github.nrfr.pro.priv.PrivMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -147,23 +148,25 @@ public final class AutoRestoreManager {
         }
 
         try {
-            // 1. 等待或检查 Shizuku Binder + 授权状态
-            boolean shizukuReady = SimInspector.isShizukuUsable();
-            if (!shizukuReady && waitBrieflyForBinder) {
+            // 1. 检查当前生效的提权通道（原生 Root 直连 或 Shizuku Binder）
+            PrivClient.ChannelStatus ch = PrivClient.inspectChannelStatus(appCtx, false, false);
+            boolean channelReady = ch.isReady();
+            if (!channelReady && waitBrieflyForBinder && ch.selectedMode != PrivMode.ROOT) {
                 for (int i = 0; i < 12; i++) {
                     sleepQuiet(400);
-                    if (SimInspector.isShizukuUsable()) {
-                        shizukuReady = true;
+                    ch = PrivClient.inspectChannelStatus(appCtx, false, false);
+                    if (ch.isReady()) {
+                        channelReady = true;
                         break;
                     }
                 }
             }
 
-            if (!shizukuReady) {
-                LogStore.info("[AUTO:" + trigger + "] Shizuku 尚未就绪，预约延迟/Wi-Fi 重试检测");
+            if (!channelReady) {
+                LogStore.info("[AUTO:" + trigger + "] 提权通道(" + ch.selectedMode.name() + ")尚未就绪，预约延迟/Wi-Fi 重试检测");
                 scheduleRetryJobs(appCtx);
                 if (allowNotifyWaiting) {
-                    showWaitingShizukuNotification(appCtx, savedProfiles);
+                    showWaitingChannelNotification(appCtx, savedProfiles, ch);
                 }
                 return new RunOutcome(RunOutcome.STATUS_WAITING_SHIZUKU, null);
             }
@@ -212,7 +215,7 @@ public final class AutoRestoreManager {
             }
 
             lastRunElapsedMs = SystemClock.elapsedRealtime();
-            LogStore.info("[AUTO:" + trigger + "] 检测到 " + needRestoreList.size() + " 张 SIM 掩埋已失效，开始自动恢复…");
+            LogStore.info("[AUTO:" + trigger + "] 通过 " + ch.activeShortLabel() + " 检测到 " + needRestoreList.size() + " 张 SIM 掩埋已失效，开始自动恢复…");
 
             // 4. 一次批处理恢复全部失效卡槽
             StealthResult res = PrivClient.applyStealthBatch(appCtx, needRestoreList, trigger);
@@ -227,7 +230,7 @@ public final class AutoRestoreManager {
             } else {
                 LogStore.warn("[AUTO:" + trigger + "] 自动恢复未成功: " + res.summary);
                 if (allowNotifyWaiting) {
-                    showWaitingShizukuNotification(appCtx, savedProfiles);
+                    showWaitingChannelNotification(appCtx, savedProfiles, ch);
                 }
             }
 
@@ -319,6 +322,14 @@ public final class AutoRestoreManager {
     }
 
     public static void showWaitingShizukuNotification(Context context, List<OriginBackupStore.ActiveProfile> profiles) {
+        showWaitingChannelNotification(context, profiles, null);
+    }
+
+    public static void showWaitingChannelNotification(
+            Context context,
+            List<OriginBackupStore.ActiveProfile> profiles,
+            PrivClient.ChannelStatus ch
+    ) {
         if (!hasNotificationPermission(context)) return;
         try {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -331,6 +342,7 @@ public final class AutoRestoreManager {
                 targets.append(p.shortLabel());
             }
 
+            boolean isRootMode = ch != null && ch.selectedMode == PrivMode.ROOT;
             Intent openApp = new Intent(context, MainActivity.class);
             openApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             openApp.putExtra(EXTRA_FROM_NOTIFICATION, true);
@@ -342,17 +354,23 @@ public final class AutoRestoreManager {
                     : new Notification.Builder(context);
             b.setSmallIcon(R.drawable.ic_stat_nrfr)
                     .setContentTitle("SIM 掩埋待恢复 · " + targets)
-                    .setContentText("系统重启清空了临时覆写，启动 Shizuku 后将自动恢复")
+                    .setContentText(isRootMode
+                            ? "系统重启清空了临时覆写，请确认 Root 永久授权已开启"
+                            : "系统重启清空了临时覆写，启动 Shizuku 或授权 Root 后将自动恢复")
                     .setStyle(new Notification.BigTextStyle().bigText(
                             "Android " + Build.VERSION.RELEASE + " 重启后会清空非系统应用的临时 SIM 覆写。\n"
-                                    + "只要启动 Shizuku，NRFR PRO 将在后台自动恢复 " + targets + "，无需手动重设。"))
+                                    + (isRootMode
+                                    ? ("当前为原生 Root 模式，确认 Magisk / KernelSU / APatch 已永久授权 NRFR PRO 后，开机将自动恢复 " + targets + "。")
+                                    : ("只要启动 Shizuku（或在 NRFR PRO 中开启原生 Root 模式），后台将自动恢复 " + targets + "，无需手动重设。"))))
                     .setContentIntent(contentPi)
                     .setAutoCancel(true);
 
-            Intent shizukuIntent = buildShizukuLaunchIntent(context);
-            if (shizukuIntent != null) {
-                PendingIntent shizukuPi = PendingIntent.getActivity(context, 102, shizukuIntent, piFlags);
-                b.addAction(new Notification.Action.Builder(null, "打开 Shizuku", shizukuPi).build());
+            if (!isRootMode) {
+                Intent shizukuIntent = buildShizukuLaunchIntent(context);
+                if (shizukuIntent != null) {
+                    PendingIntent shizukuPi = PendingIntent.getActivity(context, 102, shizukuIntent, piFlags);
+                    b.addAction(new Notification.Action.Builder(null, "打开 Shizuku", shizukuPi).build());
+                }
             }
             b.addAction(new Notification.Action.Builder(null, "打开 NRFR PRO", contentPi).build());
             nm.notify(NOTIF_ID, b.build());

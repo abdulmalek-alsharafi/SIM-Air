@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.UserManager;
 import com.github.nrfr.pro.model.SimAuditInfo;
+import com.github.nrfr.pro.priv.PrivMode;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -334,6 +335,28 @@ public final class OriginBackupStore {
     public static void setUiStyleMode(Context ctx, String modeName) {
         if (!isStorageUnlocked(ctx)) return;
         prefs(ctx).edit().putString("ui_style_mode", modeName == null ? "AUTO" : modeName).apply();
+    }
+
+    /** 提权工作模式：AUTO / ROOT / SHIZUKU */
+    public static PrivMode getPrivMode(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return PrivMode.AUTO;
+        return PrivMode.parse(prefs(ctx).getString("priv_mode", PrivMode.AUTO.name()));
+    }
+
+    public static void setPrivMode(Context ctx, PrivMode mode) {
+        if (!isStorageUnlocked(ctx)) return;
+        prefs(ctx).edit().putString("priv_mode", (mode == null ? PrivMode.AUTO : mode).name()).apply();
+    }
+
+    /** 记录设备是否曾成功通过 Root 授权（用于 AUTO 模式下决定是否静默探测 Root，避免无故弹 su 框） */
+    public static boolean wasRootEverGranted(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return false;
+        return prefs(ctx).getBoolean("root_ever_granted", false);
+    }
+
+    public static void setRootEverGranted(Context ctx, boolean granted) {
+        if (!isStorageUnlocked(ctx)) return;
+        prefs(ctx).edit().putBoolean("root_ever_granted", granted).apply();
     }
 
     private static Set<String> readSubIdSet(SharedPreferences sp) {

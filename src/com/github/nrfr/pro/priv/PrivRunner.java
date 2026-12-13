@@ -367,7 +367,11 @@ public final class PrivRunner {
         return out;
     }
 
-    private static String buildSingleReport(int subId, List<String> stepNotes, SimAuditInfo before, SimAuditInfo after) {
+    public static String buildSingleReport(int subId, List<String> stepNotes, SimAuditInfo before, SimAuditInfo after) {
+        return buildSingleReport(subId, stepNotes, before, after, false);
+    }
+
+    public static String buildSingleReport(int subId, List<String> stepNotes, SimAuditInfo before, SimAuditInfo after, boolean rootMode) {
         StringBuilder report = new StringBuilder();
         for (String note : stepNotes) {
             report.append(note).append('\n');
@@ -385,12 +389,14 @@ public final class PrivRunner {
         if (!after.isNetworkClean()) {
             report.append("\n提示：当前蜂窝基站广播 netIso=").append(fmtVal(after.networkCountryIso))
                     .append(" / netOp=").append(fmtVal(after.networkOperator))
-                    .append("（由实时蜂窝塔决定，无 Root 下如需彻底消除，开启飞行模式 + Wi-Fi 即可清空）。");
+                    .append(rootMode
+                            ? "（由物理蜂窝塔实时广播，如需连基站项也清零，开启飞行模式 + Wi-Fi 即可清空）。"
+                            : "（由实时蜂窝塔决定，无 Root 下如需彻底消除，开启飞行模式 + Wi-Fi 即可清空）。");
         }
         return report.toString().trim();
     }
 
-    private static PersistableBundle buildStealthCarrierConfig(
+    public static PersistableBundle buildStealthCarrierConfig(
             String iso,
             String carrier,
             String shortName,
@@ -550,7 +556,7 @@ public final class PrivRunner {
         }
     }
 
-    private static SimAuditInfo waitForRefresh(
+    public static SimAuditInfo waitForRefresh(
             Context context, int slotIndex, int subId,
             int action, String targetIso, String targetMccMnc, boolean deepMode
     ) {

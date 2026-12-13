@@ -1,11 +1,11 @@
 # NRFR PRO
 
-> **专为新版安卓（Android 14 / 15 / 16 / 17，API 34–37+）深度适配**的免 Root、免重启四层无痕 SIM 国家码与运营商修改工具  
+> **专为新版安卓（Android 14 / 15 / 16 / 17，API 34–37+）深度适配**的 **Shizuku 免 Root + 原生 Root 双引擎**、免重启四层无痕 SIM 国家码与运营商修改工具  
 > 同时向下兼容至 Android 8.0（API 26），内置 **Apple HIG 液态玻璃质感 × 全品牌 Android 系统自动识别适配 UI**
 
 [![Android](https://img.shields.io/badge/Android-8.0%20~%2017%20(API%2026--37%2B)-34C759?style=flat-square&logo=android&logoColor=white)](https://github.com/ken-0819/NRFR-Pro/releases)
-[![Release](https://img.shields.io/badge/Release-v2.3.0-007AFF?style=flat-square)](https://github.com/ken-0819/NRFR-Pro/releases/tag/v2.3.0)
-[![No Root](https://img.shields.io/badge/Shizuku-免%20Root%20免重启-5856D6?style=flat-square)](https://github.com/RikkaApps/Shizuku)
+[![Release](https://img.shields.io/badge/Release-v2.4.0-007AFF?style=flat-square)](https://github.com/ken-0819/NRFR-Pro/releases/tag/v2.4.0)
+[![Dual Engine](https://img.shields.io/badge/Engine-Root%20%2B%20Shizuku%20双引擎-5856D6?style=flat-square)](https://github.com/RikkaApps/Shizuku)
 [![Original](https://img.shields.io/badge/Original-Ackites%2FNrfr-1D1D1F?style=flat-square&logo=github)](https://github.com/Ackites/Nrfr)
 
 > ### 原项目声明与致敬
@@ -51,9 +51,10 @@
 | 维度 | 原版 [Ackites/Nrfr](https://github.com/Ackites/Nrfr) | NRFR PRO（本仓库） |
 | :--- | :--- | :--- |
 | 新版安卓支持 | 最高适配至 Android 14（targetSdk 34） | **深度适配 Android 14 / 15 / 16 / 17（API 37 实机验证）**，向下兼容至 Android 8 |
-| 提权执行体验 | 触发系统重启宿主进程 | **免重启零闪退**（`INSTR_FLAG_NO_RESTART`），实时回读 8 维度对比 |
+| 提权方式 | 仅支持 Shizuku | **原生 Root 直连（Magisk / KernelSU / APatch，免 Shizuku）+ Shizuku 免 Root 双引擎一键切换** |
+| 提权执行体验 | 触发系统重启宿主进程 | **免重启零闪退**（Shizuku `INSTR_FLAG_NO_RESTART` / Root 独立 UID 0 进程），实时回读 8 维度对比 |
 | 隐蔽覆盖深度 | 国家码 + 运营商名（3 项字段） | **4 层协同全覆写**（含 MCC/MNC、CarrierId、14+ CarrierConfig、防漫游、卡槽名） |
-| 界面与包体积 | Material3 Compose（约 7 MB） | **纯原生自绘 Apple HIG + 多系统自适应（约 154 KB）** |
+| 界面与包体积 | Material3 Compose（约 7 MB） | **纯原生自绘 Apple HIG + 多系统自适应（约 170 KB）** |
 | 安装包名 | `com.github.nrfr` | `com.github.nrfr.pro`（独立共存，互不冲突） |
 
 ---
@@ -61,13 +62,14 @@
 ## 使用说明
 
 1. 前往 [Releases 页面](https://github.com/ken-0819/NRFR-Pro/releases) 下载最新 `NRFR-PRO-*.apk` 并安装。
-2. 安装并启动 [Shizuku](https://github.com/RikkaApps/Shizuku)（通过无线调试或电脑 ADB 激活即可，无需 Root）。
-3. 打开 **NRFR PRO**，在顶部状态卡点击「立即授权」授予 Shizuku 权限。
-4. 拖动或点击顶部胶囊滑块选择 SIM1 / SIM2，选定目标国家与运营商后点击底部「立即应用掩埋」即可实时生效；随时可点「还原」无损恢复原始配置。
+2. 选择任意一种提权通道：
+   - **原生 Root 模式（推荐已 Root 设备）**：无需安装或启动 Shizuku！打开 **NRFR PRO**，点击顶部状态卡或「提权引擎」切换至 **原生 Root 模式**，在 Magisk / KernelSU / APatch 弹窗中授予永久超级用户权限即可直连执行（支持开机零依赖自动恢复）。
+   - **Shizuku 免 Root 模式**：安装并启动 [Shizuku](https://github.com/RikkaApps/Shizuku)（通过无线调试或电脑 ADB 激活即可），在顶部状态卡点击「立即授权」。
+3. 拖动或点击顶部胶囊滑块选择 SIM1 / SIM2，选定目标国家与运营商后点击底部「立即应用掩埋」即可实时生效；随时可点「还原」无损恢复原始配置。
 
 > **透明说明**：
-> - 无 Root 条件下，物理蜂窝基站实时广播的 `netIso / netOp` 由所在信号塔决定；如需连基站项也完全清零，配合开启「飞行模式 + Wi-Fi」即可。
-> - Android 14–17 `user` 系统在底层 `CarrierConfigLoader` 中硬性拦截非系统应用传入 `persistent=true`，且 MCC/MNC 深度层仅驻留内存，因此重启后系统必然清零临时覆写。**v2.3.0 起内置「重启自动恢复引擎」**：应用一次即自动加入守护，重启后只要 Shizuku 就绪（无论无线调试自启还是手动点启动），无需打开 NRFR PRO 即可在后台一次批处理自动恢复单/双卡全部配置。
+> - 物理蜂窝基站实时广播的 `netIso / netOp` 由所在信号塔决定；如需连基站项也完全清零，配合开启「飞行模式 + Wi-Fi」即可。
+> - Android 14–17 `user` 系统在底层 `CarrierConfigLoader` 中硬性拦截非系统应用传入 `persistent=true`，且 MCC/MNC 深度层仅驻留内存，因此重启后系统会清零临时覆写。**内置「重启自动恢复引擎」**：原生 Root 模式开机 SIM 就绪即直接走 UID 0 全自动批处理恢复（无需 Shizuku、无需 Wi-Fi）；免 Root 模式则在 Shizuku 就绪后自动无感补齐。
 
 ---
 
@@ -79,7 +81,7 @@
 bash build.sh
 ```
 
-编译产物输出至 `dist/NRFR-PRO-2.3.0.apk`（首次运行自动在本地生成 `scripts/nrfr-v2.jks`，该密钥文件已被 `.gitignore` 严格忽略，不会提交到仓库）。
+编译产物输出至 `dist/NRFR-PRO-2.4.0.apk`（首次运行自动在本地生成 `scripts/nrfr-v2.jks`，该密钥文件已被 `.gitignore` 严格忽略，不会提交到仓库）。
 
 ---
 

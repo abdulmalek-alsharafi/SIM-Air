@@ -42,7 +42,8 @@ public final class AppleIcons {
         SIM_CHIP,
         REPO_LINK,
         DOUYIN_NOTE,
-        BOLT
+        BOLT,
+        TERMINAL_ROOT
     }
 
     private AppleIcons() {}
@@ -332,6 +333,17 @@ public final class AppleIcons {
                     path.lineTo(12.4f * u, 11.0f * u);
                     path.close();
                     c.drawPath(path, strokePaint);
+                    break;
+
+                case TERMINAL_ROOT:
+                    // Apple SF Symbols 终端/超级用户图标（圆角框 + >_）
+                    rect.set(3.8f * u, 5.0f * u, 20.2f * u, 19.0f * u);
+                    c.drawRoundRect(rect, 3.0f * u, 3.0f * u, strokePaint);
+                    path.moveTo(7.4f * u, 9.4f * u);
+                    path.lineTo(10.6f * u, 12.0f * u);
+                    path.lineTo(7.4f * u, 14.6f * u);
+                    c.drawPath(path, strokePaint);
+                    c.drawLine(12.4f * u, 14.8f * u, 16.6f * u, 14.8f * u, strokePaint);
                     break;
             }
 

@@ -529,10 +529,10 @@ public final class LogSheet {
                 + "· 系统版本：" + dev.getAndroidLabel() + "\n"
                 + "· 当前视觉：" + pal.activeStyleName + "\n\n"
                 + "核心亮点：\n"
-                + "1. Apple HIG 旗舰重塑：渐变雾化顶栏、同心全圆润可拖动 SIM 滑块、自绘矢量图标、iOS 弹簧开关与悬浮液态玻璃底栏。\n"
-                + "2. 全版本与全系统自适应：兼容 Android 8–17（API 26–37+），自动识别 OriginOS / HyperOS / ColorOS / One UI / HarmonyOS / MagicOS / OxygenOS / Flyme / Pixel 并匹配专属视觉。\n"
-                + "3. 零闪退四层无痕掩埋：免重启提权通道 + 全维度 8 项 SIM 审计。\n"
-                + "4. 重启自动恢复引擎：监听 Shizuku 就绪、开机广播与 Wi-Fi 补检，解决 Android 14–17 重启清空痛点。\n\n"
+                + "1. 双引擎零闪退提权：同时支持原生 Root 直连（Magisk / KernelSU / APatch，UID 0 独立进程免 Shizuku）与 Shizuku 免 Root 通道，自由一键切换。\n"
+                + "2. Apple HIG 旗舰重塑：渐变雾化顶栏、同心全圆润可拖动 SIM 滑块、自绘矢量图标、iOS 弹簧开关与悬浮液态玻璃底栏。\n"
+                + "3. 全版本与全系统自适应：兼容 Android 8–17（API 26–37+），自动识别 OriginOS / HyperOS / ColorOS / One UI / HarmonyOS / MagicOS / OxygenOS / Flyme / Pixel 并匹配专属视觉。\n"
+                + "4. 四层无痕掩埋与自动恢复：全维度 8 项 SIM 审计；Root 模式开机即零依赖直连恢复，免 Root 模式监听 Shizuku / Wi-Fi 自动补齐。\n\n"
                 + "致敬原开源项目：Ackites/Nrfr (com.github.nrfr)";
 
         final Dialog dialog = new Dialog(context, android.R.style.Theme_Translucent_NoTitleBar);
@@ -675,14 +675,14 @@ public final class LogSheet {
 
         String body = "为什么 Android 14–17 重启后会失效？\n"
                 + "· Android 14–17（尤其 API 36/37）在系统底层 TeleService 中强制拦截非系统应用写入持久化 CarrierConfig（persistent=true），且 MCC/MNC 深度层本身仅存内存；因此手机一重启，系统必然重置为原卡。\n\n"
-                + "v2.3.0 三通道自动无感恢复机制：\n"
-                + "1. Shizuku 唤醒直连：只要 Shizuku 启动（无线调试自动启动 / Root 自启 / 手动点启动），无需打开 NRFR PRO，后台即刻批量恢复全部已守护卡槽。\n"
-                + "2. 开机与 Wi-Fi 补检：开机广播 + JobScheduler 在连上 Wi-Fi 时自动补检一次，零常驻后台耗电。\n"
-                + "3. 打开即自愈：打开 NRFR PRO 检测到配置漂移且 Shizuku 就绪时自动一键补齐。\n\n"
+                + "v2.4.0 双引擎自动无感恢复机制：\n"
+                + "1. 原生 Root 开机直连（推荐已 Root 用户）：授权 Magisk / KernelSU / APatch 永久权限后，开机 SIM 就绪即直接走 UID 0 自动批量恢复，无需安装或启动 Shizuku，无需连 Wi-Fi。\n"
+                + "2. Shizuku 唤醒直连（免 Root 用户）：只要 Shizuku 启动（无线调试自启 / 手动点启动），无需打开 NRFR PRO，后台即刻批量恢复全部已守护卡槽。\n"
+                + "3. 开机 / Wi-Fi 补检与打开自愈：开机广播 + JobScheduler 延迟/Wi-Fi 补检，零常驻后台耗电；打开应用检测到漂移亦会立即补齐。\n\n"
                 + "当前已守护卡槽：\n" + guardedSb + "\n\n"
                 + "最近自动恢复：" + lastStr + "\n"
                 + "通知提醒权限：" + (notifOk ? "已开启" : "未开启（建议授权以接收重启待恢复提醒）") + "\n\n"
-                + "提示：在 OriginOS / HyperOS / ColorOS 等国产系统上，建议点下方「自启与电量」为 NRFR PRO 开启「允许自启动」与「无限制后台耗电」；免 Root 用户搭配支持开机无线调试自启的 Shizuku 即可做到全程零操作。";
+                + "提示：在 OriginOS / HyperOS / ColorOS 等国产系统上，建议点下方「自启与电量」为 NRFR PRO 开启「允许自启动」与「无限制后台耗电」。";
 
         final Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);

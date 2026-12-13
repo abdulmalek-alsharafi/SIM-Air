@@ -44,9 +44,12 @@ import com.github.nrfr.pro.data.RegionCatalog;
 import com.github.nrfr.pro.model.SimAuditInfo;
 import com.github.nrfr.pro.model.StealthResult;
 import com.github.nrfr.pro.priv.PrivClient;
+import com.github.nrfr.pro.priv.PrivMode;
+import com.github.nrfr.pro.priv.RootShell;
 import com.github.nrfr.pro.ui.AppleIcons;
 import com.github.nrfr.pro.ui.DeviceAdaptSheet;
 import com.github.nrfr.pro.ui.LogSheet;
+import com.github.nrfr.pro.ui.PrivModeSheet;
 import com.github.nrfr.pro.ui.SmoothPickerSheet;
 import com.github.nrfr.pro.ui.UiKit;
 import java.util.ArrayList;
@@ -64,8 +67,8 @@ public final class MainActivity extends Activity {
 
     private UiKit.Palette pal;
     private boolean busy = false;
-    private boolean shizukuBinderReady = false;
-    private boolean shizukuGranted = false;
+    private PrivClient.ChannelStatus channelStatus = new PrivClient.ChannelStatus(
+            PrivMode.AUTO, PrivClient.ActiveChannel.NONE, false, false, false, false, "");
 
     private int lastInsetTop = 0;
     private int lastInsetBottom = 0;
@@ -128,6 +131,8 @@ public final class MainActivity extends Activity {
     private UiKit.AppleSwitchView deepModeSwitch;
     private UiKit.AppleSwitchView autoRestoreSwitch;
     private TextView autoRestoreSubTv;
+    private TextView privModeSubTv;
+    private TextView privModeTrailingTv;
     private TextView deepModeDescTv;
     private ImageView advChevronIv;
     private LinearLayout advPanel;
@@ -254,6 +259,7 @@ public final class MainActivity extends Activity {
         buildUi();
         UiKit.setupAdaptiveEdgeToEdge(getWindow(), pal);
         renderShizukuCard();
+        updatePrivModeRow();
         renderSimTabs();
         renderRadarCard();
         updateAutoRestoreSub();
@@ -454,8 +460,9 @@ public final class MainActivity extends Activity {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 v.animate().rotationBy(360f).setDuration(420)
                         .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
-                refreshAllState();
-                showBanner(true, false, "已重新扫描 SIM 信号", "系统最新 Telephony 身份参数已同步", null);
+                RootShell.invalidateCache();
+                refreshAllState(false, false);
+                showBanner(true, false, "已重新扫描通道与 SIM", "提权状态与最新 Telephony 身份参数已同步", null);
             }
         }));
 
@@ -673,14 +680,14 @@ public final class MainActivity extends Activity {
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         shizukuTitleTv = new TextView(this);
-        shizukuTitleTv.setText("正在检测 Shizuku…");
+        shizukuTitleTv.setText("正在检测提权通道…");
         shizukuTitleTv.setTextSize(14f);
         shizukuTitleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         shizukuTitleTv.setTextColor(pal.textPrimary);
         texts.addView(shizukuTitleTv);
 
         shizukuSubTv = new TextView(this);
-        shizukuSubTv.setText("免重启 Shell 提权通道");
+        shizukuSubTv.setText("支持 Shizuku 与原生 Root 双引擎 · 点击切换");
         shizukuSubTv.setTextSize(12f);
         shizukuSubTv.setTextColor(pal.textSecondary);
         texts.addView(shizukuSubTv);
@@ -708,23 +715,20 @@ public final class MainActivity extends Activity {
         shizukuActionBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                try {
-                    if (Shizuku.pingBinder()) {
-                        Shizuku.requestPermission(1001);
-                    } else {
-                        Intent shizukuIntent = AutoRestoreManager.buildShizukuLaunchIntent(MainActivity.this);
-                        if (shizukuIntent != null) {
-                            startActivity(shizukuIntent);
-                        } else {
-                            showBanner(false, false, "未检测到 Shizuku 服务", "请先打开 Shizuku 并启动无线调试，再点右上角刷新", null);
-                        }
-                    }
-                } catch (Throwable t) {
-                    LogStore.err("申请 Shizuku 权限失败", t);
-                }
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                handleChannelPrimaryAction();
             }
         });
         shizukuCard.addView(shizukuActionBtn);
+
+        UiKit.attachPressBounce(shizukuCard, 0.985f);
+        shizukuCard.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                openPrivModeSheet();
+            }
+        });
 
         parent.addView(shizukuCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -981,6 +985,31 @@ public final class MainActivity extends Activity {
 
         card.addView(UiKit.makeHairline(this, pal, 62));
 
+        // 行 3.8：提权引擎切换（智能自动 / 原生 Root / Shizuku 免 Root）
+        LinearLayout rowPriv = makeGroupedRow(0f, 0f, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                openPrivModeSheet();
+            }
+        });
+        FrameLayout rootBadge = AppleIcons.squircleBadge(this, pal.dark ? 0xFF2C2C32 : 0xFF1C1C1E,
+                AppleIcons.Kind.TERMINAL_ROOT, 0xFF30D158, 34, 9);
+        LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        rtLp.rightMargin = dp(13);
+        rowPriv.addView(rootBadge, rtLp);
+
+        LinearLayout privTexts = makeRowTextPair("提权引擎", "切换原生 Root 模式或 Shizuku 免 Root");
+        privModeSubTv = (TextView) privTexts.findViewWithTag("sub");
+        rowPriv.addView(privTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        privModeTrailingTv = makeTrailingValue();
+        rowPriv.addView(privModeTrailingTv);
+        rowPriv.addView(makeChevronRight());
+        card.addView(rowPriv);
+
+        card.addView(UiKit.makeHairline(this, pal, 62));
+
         // 行 4：高级自定义参数（可平滑折叠展开）
         LinearLayout row4 = makeGroupedRow(0f, pal.cardRadiusDp, new View.OnClickListener() {
             @Override
@@ -1064,6 +1093,7 @@ public final class MainActivity extends Activity {
 
         updateDeepModeDesc();
         updateAutoRestoreSub();
+        updatePrivModeRow();
         syncDraftViews();
     }
 
@@ -1337,10 +1367,136 @@ public final class MainActivity extends Activity {
         );
     }
 
+    private void openPrivModeSheet() {
+        PrivModeSheet.show(MainActivity.this, channelStatus, new PrivModeSheet.Callback() {
+            @Override
+            public void onModeSelected(PrivMode mode) {
+                autoRestoreAttempted = false;
+                if (mode == PrivMode.ROOT) {
+                    requestAndTestRoot(false);
+                } else {
+                    refreshAllState(mode == PrivMode.AUTO, false);
+                    showBanner(true, false, "提权模式已切换为 " + mode.title, mode.desc, null);
+                }
+            }
+
+            @Override
+            public void onTestRootClicked() {
+                requestAndTestRoot(false);
+            }
+
+            @Override
+            public void onActionShizukuClicked() {
+                triggerShizukuAction();
+            }
+        });
+    }
+
+    private void handleChannelPrimaryAction() {
+        PrivMode mode = channelStatus.selectedMode;
+        if (mode == PrivMode.ROOT) {
+            requestAndTestRoot(false);
+            return;
+        }
+        if (mode == PrivMode.AUTO && !channelStatus.shizukuBinderReady && channelStatus.suBinaryPresent && !channelStatus.rootGranted) {
+            requestAndTestRoot(true);
+            return;
+        }
+        if (!channelStatus.shizukuBinderReady && AutoRestoreManager.buildShizukuLaunchIntent(this) == null) {
+            openPrivModeSheet();
+            return;
+        }
+        triggerShizukuAction();
+    }
+
+    private void triggerShizukuAction() {
+        try {
+            if (Shizuku.pingBinder()) {
+                Shizuku.requestPermission(1001);
+            } else {
+                Intent shizukuIntent = AutoRestoreManager.buildShizukuLaunchIntent(MainActivity.this);
+                if (shizukuIntent != null) {
+                    startActivity(shizukuIntent);
+                } else {
+                    showBanner(false, false, "未检测到 Shizuku 服务",
+                            channelStatus.suBinaryPresent
+                                    ? "未安装 Shizuku，可点击状态卡切换为原生 Root 模式"
+                                    : "请先安装并启动 Shizuku，再点右上角刷新",
+                            null);
+                }
+            }
+        } catch (Throwable t) {
+            LogStore.err("申请 Shizuku 权限失败", t);
+        }
+    }
+
+    private void requestAndTestRoot(final boolean keepAutoOrSwitchRoot) {
+        if (busy) return;
+        setBusy(true, "正在检测 Root 通道…");
+        showBanner(true, true, "正在申请并检测 Root 权限", "如弹出 Magisk / KernelSU / APatch 授权窗请点允许", null);
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                final StealthResult testRes = PrivClient.testRootChannel(MainActivity.this);
+                if (testRes.ok && keepAutoOrSwitchRoot) {
+                    OriginBackupStore.setPrivMode(MainActivity.this, PrivMode.ROOT);
+                }
+                final PrivClient.ChannelStatus st = PrivClient.inspectChannelStatus(MainActivity.this, false, false);
+                final List<SimAuditInfo> refreshed = SimInspector.scanAllSims(MainActivity.this);
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        channelStatus = st;
+                        sims = refreshed;
+                        setBusy(false, "立即应用掩埋");
+                        renderShizukuCard();
+                        updatePrivModeRow();
+                        renderSimTabs();
+                        renderRadarCard();
+                        updateAutoRestoreSub();
+                        updateActionButtonsState();
+                        lastResult = testRes;
+                        showBanner(testRes.ok, testRes.partial, testRes.title,
+                                testRes.summary + " (" + testRes.elapsedMs + "ms)", testRes);
+                        rootLayout.performHapticFeedback(testRes.ok
+                                ? HapticFeedbackConstants.CONFIRM
+                                : HapticFeedbackConstants.REJECT);
+                    }
+                });
+            }
+        });
+    }
+
+    private void updatePrivModeRow() {
+        if (privModeTrailingTv == null || privModeSubTv == null) return;
+        PrivMode mode = channelStatus.selectedMode;
+        if (mode == PrivMode.ROOT) {
+            privModeTrailingTv.setText("原生 Root");
+            privModeSubTv.setText(channelStatus.rootGranted
+                    ? ("UID 0 直连已就绪" + (channelStatus.rootLabel.isEmpty() ? "" : (" · " + channelStatus.rootLabel)))
+                    : "点击申请超级用户授权或切换回 Shizuku");
+        } else if (mode == PrivMode.SHIZUKU) {
+            privModeTrailingTv.setText("Shizuku");
+            privModeSubTv.setText(channelStatus.isShizukuActive()
+                    ? "免 Root Shizuku 通道运行中"
+                    : "仅使用 Shizuku 免 Root 通道");
+        } else {
+            String active = channelStatus.isRootActive() ? "自动 · Root"
+                    : (channelStatus.isShizukuActive() ? "自动 · Shizuku" : "智能自动");
+            privModeTrailingTv.setText(active);
+            privModeSubTv.setText(channelStatus.isReady()
+                    ? ("当前已自动路由至 " + channelStatus.activeShortLabel() + " 通道")
+                    : "自动识别 Shizuku 与原生 Root，点击手动切换");
+        }
+    }
+
     private void triggerManualAutoRestoreCheck() {
         if (busy) return;
-        if (!shizukuBinderReady || !shizukuGranted) {
-            showBanner(false, false, "Shizuku 尚未就绪", "请先启动并授权 Shizuku 后再检测恢复", null);
+        if (!channelStatus.isReady()) {
+            showBanner(false, false, "提权通道尚未就绪",
+                    channelStatus.selectedMode == PrivMode.ROOT
+                            ? "请先授予 Root 超级用户权限后再检测恢复"
+                            : "请先启动 Shizuku 或授权原生 Root 后再检测恢复", null);
             return;
         }
         setBusy(true, "正在检测并恢复…");
@@ -1548,20 +1704,16 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshAllState() {
+        refreshAllState(false, false);
+    }
+
+    private void refreshAllState(final boolean forceRootProbe, final boolean interactiveRootProbe) {
         worker.execute(new Runnable() {
             @Override
             public void run() {
-                boolean binderOk = false;
-                boolean granted = false;
-                try {
-                    binderOk = Shizuku.pingBinder();
-                    if (binderOk) {
-                        granted = Shizuku.checkSelfPermission() == 0;
-                    }
-                } catch (Throwable ignored) {}
+                final PrivClient.ChannelStatus status = PrivClient.inspectChannelStatus(
+                        MainActivity.this, forceRootProbe, interactiveRootProbe);
 
-                final boolean fBinder = binderOk;
-                final boolean fGranted = granted;
                 final List<SimAuditInfo> scanned = SimInspector.scanAllSims(MainActivity.this);
                 OriginBackupStore.migrateLegacyChoicesIfNeeded(MainActivity.this, scanned);
                 for (SimAuditInfo info : scanned) {
@@ -1570,7 +1722,7 @@ public final class MainActivity extends Activity {
 
                 // 检测是否存在重启后配置失效的守护卡槽
                 boolean hasDrifted = false;
-                if (fBinder && fGranted && autoRestoreEnabled && !busy && !autoRestoreAttempted) {
+                if (status.isReady() && autoRestoreEnabled && !busy && !autoRestoreAttempted) {
                     for (SimAuditInfo s : scanned) {
                         OriginBackupStore.ActiveProfile p = OriginBackupStore.getActiveProfile(MainActivity.this, s.subId);
                         if (p != null && AutoRestoreManager.needsRestore(s, p)) {
@@ -1584,8 +1736,7 @@ public final class MainActivity extends Activity {
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        shizukuBinderReady = fBinder;
-                        shizukuGranted = fGranted;
+                        channelStatus = status;
                         sims = scanned;
                         if (selectedSlotIndex < 0 && !sims.isEmpty()) {
                             selectedSlotIndex = sims.get(0).slotIndex;
@@ -1598,6 +1749,7 @@ public final class MainActivity extends Activity {
                             loadDraftForSelectedSim();
                         }
                         renderShizukuCard();
+                        updatePrivModeRow();
                         renderSimTabs();
                         renderRadarCard();
                         updateAutoRestoreSub();
@@ -1679,30 +1831,60 @@ public final class MainActivity extends Activity {
     }
 
     private void renderShizukuCard() {
-        if (shizukuBinderReady && shizukuGranted) {
+        PrivClient.ChannelStatus st = channelStatus;
+        if (st.isRootActive()) {
             shizukuDot.setBackground(UiKit.circle(pal.ok));
-            shizukuTitleTv.setText("Shizuku 提权通道正常");
-            shizukuSubTv.setText("免重启 4 层覆写 · 实时回读审计");
+            shizukuTitleTv.setText("原生 Root 提权通道正常");
+            String mgr = st.rootLabel.isEmpty() ? "UID 0 直连" : st.rootLabel;
+            shizukuSubTv.setText(mgr + " · 免 Shizuku 免重启 · 点此切换模式");
+            shizukuReadyTag.setText("Root 就绪");
             shizukuReadyTag.setVisibility(View.VISIBLE);
             shizukuActionBtn.setVisibility(View.GONE);
             shizukuCard.setBackground(UiKit.appleCard(this, pal));
-        } else if (shizukuBinderReady) {
+        } else if (st.isShizukuActive()) {
+            shizukuDot.setBackground(UiKit.circle(pal.ok));
+            shizukuTitleTv.setText("Shizuku 提权通道正常");
+            shizukuSubTv.setText("免重启 4 层覆写 · 实时回读 · 点此切换 Root");
+            shizukuReadyTag.setText("Shizuku");
+            shizukuReadyTag.setVisibility(View.VISIBLE);
+            shizukuActionBtn.setVisibility(View.GONE);
+            shizukuCard.setBackground(UiKit.appleCard(this, pal));
+        } else if (st.selectedMode == PrivMode.ROOT) {
+            shizukuDot.setBackground(UiKit.circle(st.suBinaryPresent ? pal.warn : pal.err));
+            shizukuTitleTv.setText(st.suBinaryPresent ? "Root 等待授权" : "未检测到 Root 权限");
+            shizukuSubTv.setText(st.suBinaryPresent
+                    ? "授予超级用户权限即可免 Shizuku 直连覆写"
+                    : "设备未获取 su 权限 · 点此可切回 Shizuku 模式");
+            shizukuReadyTag.setVisibility(View.GONE);
+            shizukuActionBtn.setText(st.suBinaryPresent ? "授权 Root" : "重试 Root");
+            shizukuActionBtn.setVisibility(View.VISIBLE);
+            shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp,
+                    st.suBinaryPresent ? pal.warn : pal.err, 1.0f));
+        } else if (st.shizukuBinderReady) {
             shizukuDot.setBackground(UiKit.circle(pal.warn));
             shizukuTitleTv.setText("Shizuku 等待授权");
-            shizukuSubTv.setText("授予权限后即可无痕修改 SIM 配置");
+            shizukuSubTv.setText("授予权限后即可无痕修改 SIM · 点此可切 Root");
             shizukuReadyTag.setVisibility(View.GONE);
             shizukuActionBtn.setText("立即授权");
             shizukuActionBtn.setVisibility(View.VISIBLE);
             shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp, pal.warn, 1.0f));
+        } else if (st.selectedMode == PrivMode.AUTO && st.suBinaryPresent) {
+            shizukuDot.setBackground(UiKit.circle(pal.warn));
+            shizukuTitleTv.setText("检测到 Root 环境");
+            shizukuSubTv.setText("可一键授权原生 Root 免 Shizuku，或点此切换通道");
+            shizukuReadyTag.setVisibility(View.GONE);
+            shizukuActionBtn.setText("启用 Root");
+            shizukuActionBtn.setVisibility(View.VISIBLE);
+            shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp, pal.warn, 1.0f));
         } else {
             shizukuDot.setBackground(UiKit.circle(pal.err));
-            shizukuTitleTv.setText("未检测到 Shizuku");
+            shizukuTitleTv.setText("提权通道未就绪");
             shizukuSubTv.setText(autoRestoreEnabled && OriginBackupStore.hasAnyActiveProfile(this)
-                    ? "启动 Shizuku 后将自动恢复重启前配置"
-                    : "请先启动 Shizuku 服务，再点击右上角刷新");
+                    ? "启动 Shizuku 或授权 Root 后将自动恢复配置"
+                    : "请启动 Shizuku，或点击此卡片切换至原生 Root 模式");
             shizukuReadyTag.setVisibility(View.GONE);
             boolean hasShizuku = AutoRestoreManager.buildShizukuLaunchIntent(this) != null;
-            shizukuActionBtn.setText(hasShizuku ? "启动 Shizuku" : "重试");
+            shizukuActionBtn.setText(hasShizuku ? "启动 Shizuku" : "切换模式");
             shizukuActionBtn.setVisibility(View.VISIBLE);
             shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp, pal.err, 1.0f));
         }
@@ -1713,7 +1895,7 @@ public final class MainActivity extends Activity {
         if (sims.isEmpty()) {
             simTabsContainer.setVisibility(View.VISIBLE);
             TextView empty = new TextView(this);
-            empty.setText("未检测到活跃 SIM 卡槽，请确认已插卡并授权 Shizuku");
+            empty.setText("未检测到活跃 SIM 卡槽，请确认已插卡并就绪提权通道");
             empty.setTextSize(13f);
             empty.setTextColor(pal.textHint);
             empty.setGravity(Gravity.CENTER);
@@ -1767,7 +1949,7 @@ public final class MainActivity extends Activity {
             stealthRingView.setScore(0, 6);
             radarHeaderFlagTv.setText("\uD83D\uDCF5");
             radarHeaderTitleTv.setText("暂无可检测 SIM 卡");
-            radarHeaderMetaTv.setText("插入 SIM 卡并授权 Shizuku 后自动扫描");
+            radarHeaderMetaTv.setText("插入 SIM 卡并就绪 Root / Shizuku 后自动扫描");
             radarScoreBadgeTv.setText("未就绪");
             radarScoreBadgeTv.setTextColor(pal.textHint);
             radarScoreBadgeTv.setBackground(UiKit.roundRect(this, pal.surfaceAlt, 999, 0, 0));
@@ -1902,8 +2084,11 @@ public final class MainActivity extends Activity {
 
     private void executeApply() {
         if (busy) return;
-        if (!shizukuBinderReady || !shizukuGranted) {
-            showBanner(false, false, "Shizuku 尚未就绪", "请先启动并授权 Shizuku 后再试", null);
+        if (!channelStatus.isReady()) {
+            showBanner(false, false, "提权通道尚未就绪",
+                    channelStatus.selectedMode == PrivMode.ROOT
+                            ? "请先授予 Root 超级用户权限后再试"
+                            : "请先启动并授权 Shizuku，或点击顶部卡片启用原生 Root 模式", null);
             return;
         }
         final SimAuditInfo targetSim = getSelectedSim();
@@ -1950,8 +2135,11 @@ public final class MainActivity extends Activity {
 
     private void confirmAndReset() {
         if (busy) return;
-        if (!shizukuBinderReady || !shizukuGranted) {
-            showBanner(false, false, "Shizuku 尚未就绪", "请先启动并授权 Shizuku", null);
+        if (!channelStatus.isReady()) {
+            showBanner(false, false, "提权通道尚未就绪",
+                    channelStatus.selectedMode == PrivMode.ROOT
+                            ? "请先授予 Root 超级用户权限"
+                            : "请先启动并授权 Shizuku，或启用原生 Root 模式", null);
             return;
         }
         final SimAuditInfo targetSim = getSelectedSim();
@@ -2007,7 +2195,7 @@ public final class MainActivity extends Activity {
     }
 
     private void updateActionButtonsState() {
-        boolean canRun = !busy && shizukuBinderReady && shizukuGranted && !sims.isEmpty();
+        boolean canRun = !busy && channelStatus.isReady() && !sims.isEmpty();
         applyBtn.setEnabled(canRun);
         applyBtn.setAlpha(canRun ? 1f : 0.45f);
         resetBtn.setEnabled(canRun);
