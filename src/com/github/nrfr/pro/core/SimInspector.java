@@ -286,6 +286,18 @@ public final class SimInspector {
         return getSystemServiceBinder("carrier_config");
     }
 
+    public static String[] getShizukuCallingPackages(Context context) {
+        int uid = 2000;
+        try {
+            uid = Shizuku.getUid();
+        } catch (Throwable ignored) {}
+        String appPkg = context != null ? context.getPackageName() : "com.github.nrfr.pro";
+        if (uid == 0) {
+            return new String[]{"root", "android", "com.android.shell", appPkg, null};
+        }
+        return new String[]{"com.android.shell", appPkg, null};
+    }
+
     private static PersistableBundle queryCarrierConfigViaShizuku(Context context, int subId) {
         if (!isShizukuUsable()) return null;
         try {
@@ -295,19 +307,39 @@ public final class SimInspector {
             Class<?> stub = Class.forName("com.android.internal.telephony.ICarrierConfigLoader$Stub");
             Object loader = stub.getMethod("asInterface", IBinder.class).invoke(null, wrapped);
             if (loader == null) return null;
-            try {
-                Method m = loader.getClass().getMethod("getConfigForSubId", int.class, String.class);
-                return (PersistableBundle) m.invoke(loader, subId, context.getPackageName());
-            } catch (NoSuchMethodException e) {
-                Method m = loader.getClass().getMethod("getConfigForSubId", int.class);
-                return (PersistableBundle) m.invoke(loader, subId);
+
+            String[] pkgs = getShizukuCallingPackages(context);
+            for (String pkg : pkgs) {
+                try {
+                    Method m = loader.getClass().getMethod(
+                            "getConfigForSubIdWithFeature", int.class, String.class, String.class);
+                    Object r = m.invoke(loader, subId, pkg, null);
+                    if (r instanceof PersistableBundle && !((PersistableBundle) r).isEmpty()) {
+                        return (PersistableBundle) r;
+                    }
+                } catch (Throwable ignored) {}
+                try {
+                    Method m = loader.getClass().getMethod("getConfigForSubId", int.class, String.class);
+                    Object r = m.invoke(loader, subId, pkg);
+                    if (r instanceof PersistableBundle && !((PersistableBundle) r).isEmpty()) {
+                        return (PersistableBundle) r;
+                    }
+                } catch (Throwable ignored) {}
             }
+            try {
+                Method m = loader.getClass().getMethod("getConfigForSubId", int.class);
+                Object r = m.invoke(loader, subId);
+                if (r instanceof PersistableBundle && !((PersistableBundle) r).isEmpty()) {
+                    return (PersistableBundle) r;
+                }
+            } catch (Throwable ignored) {}
+            return null;
         } catch (Throwable t) {
             return null;
         }
     }
 
-    private static SubscriptionInfo querySubscriptionInfoViaShizuku(Context context, int subId) {
+    public static SubscriptionInfo querySubscriptionInfoViaShizuku(Context context, int subId) {
         if (!isShizukuUsable()) return null;
         try {
             IBinder raw = getSystemServiceBinder("isub");
@@ -316,15 +348,21 @@ public final class SimInspector {
             Class<?> stub = Class.forName("com.android.internal.telephony.ISub$Stub");
             Object isub = stub.getMethod("asInterface", IBinder.class).invoke(null, wrapped);
             if (isub == null) return null;
-            String pkg = "com.android.shell";
-            try {
-                Method m = isub.getClass().getMethod("getActiveSubscriptionInfo", int.class, String.class, String.class);
-                return (SubscriptionInfo) m.invoke(isub, subId, pkg, null);
-            } catch (NoSuchMethodException ignored) {}
-            try {
-                Method m = isub.getClass().getMethod("getActiveSubscriptionInfo", int.class, String.class);
-                return (SubscriptionInfo) m.invoke(isub, subId, pkg);
-            } catch (NoSuchMethodException ignored) {}
+            String[] pkgs = getShizukuCallingPackages(context);
+            for (String pkg : pkgs) {
+                try {
+                    Method m = isub.getClass().getMethod(
+                            "getActiveSubscriptionInfo", int.class, String.class, String.class);
+                    Object r = m.invoke(isub, subId, pkg, null);
+                    if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
+                } catch (Throwable ignored) {}
+                try {
+                    Method m = isub.getClass().getMethod(
+                            "getActiveSubscriptionInfo", int.class, String.class);
+                    Object r = m.invoke(isub, subId, pkg);
+                    if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
+                } catch (Throwable ignored) {}
+            }
         } catch (Throwable ignored) {}
         return null;
     }

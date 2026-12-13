@@ -391,9 +391,19 @@ public final class UpdateChecker {
     public static List<ChangelogEntry> getLocalChangelog() {
         List<ChangelogEntry> list = new ArrayList<>();
         list.add(new ChangelogEntry(
-                "2.4.1",
+                "2.4.2",
                 "2026-12-13",
                 "当前版本",
+                Arrays.asList(
+                        "彻底修复 Android 14–17（含红米/小米 HyperOS 等机型）点击「还原」提示成功但 SIM 国家码/运营商名未恢复的问题：新增双步原值回写脉冲引擎，先驱动 UiccProfile 写回真实国家码与运营商名，再彻底清空全部 CarrierConfig 覆盖。",
+                        "修复 Shizuku 审计查询 CarrierConfig 时包名与 UID 不匹配导致的覆盖态漏检与原始备份污染，新增物理 SubscriptionInfo MCC/MNC 与真实 IMSI 多源反推，即使升级前已处于伪装态也能一键真还原。",
+                        "修正还原顺序（先清伪装 CarrierId 持久化缓存 → 恢复 MCC/MNC → 回写国家码 → 彻底清空 → 恢复卡槽名），并新增还原后国家码实值核验，杜绝假成功提示。"
+                )
+        ));
+        list.add(new ChangelogEntry(
+                "2.4.1",
+                "2026-12-13",
+                "自动更新",
                 Arrays.asList(
                         "新增「更新后首次启动更新日志弹窗」：每次版本更新后首次打开应用自动弹出新特性说明，后续进入不再打扰。",
                         "新增「GitHub 自动检查更新」：启动即自动检测 GitHub 最新 Release（API + Web 重定向双通道防限流），发现新版本主动提醒并提供 APK 直链下载。",

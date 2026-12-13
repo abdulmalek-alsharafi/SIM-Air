@@ -22,13 +22,19 @@ public final class OriginBackupStore {
 
     public static final class OriginSnapshot {
         public final String origSimOp;       // e.g. "46001"
+        public final String origSimIso;      // e.g. "cn"
         public final String origSimName;     // e.g. "China Unicom"
         public final String origDisplayName; // e.g. "聯通"
 
         public OriginSnapshot(String origSimOp, String origSimName, String origDisplayName) {
-            this.origSimOp = origSimOp == null ? "" : origSimOp;
-            this.origSimName = origSimName == null ? "" : origSimName;
-            this.origDisplayName = origDisplayName == null ? "" : origDisplayName;
+            this(origSimOp, "", origSimName, origDisplayName);
+        }
+
+        public OriginSnapshot(String origSimOp, String origSimIso, String origSimName, String origDisplayName) {
+            this.origSimOp = origSimOp == null ? "" : origSimOp.trim();
+            this.origSimIso = origSimIso == null ? "" : origSimIso.trim().toLowerCase(Locale.ROOT);
+            this.origSimName = origSimName == null ? "" : origSimName.trim();
+            this.origDisplayName = origDisplayName == null ? "" : origDisplayName.trim();
         }
     }
 
@@ -95,39 +101,72 @@ public final class OriginBackupStore {
 
         SharedPreferences sp = prefs(ctx);
         String keyOp = "orig_op_" + info.subId;
+        String keyIso = "orig_iso_" + info.subId;
         String keyName = "orig_name_" + info.subId;
         String keyDisp = "orig_disp_" + info.subId;
         String lastMcc = sp.getString("last_mccmnc_" + info.subId, "");
+        String lastIso = sp.getString("last_iso_" + info.subId, "");
         String lastCar = sp.getString("last_carrier_" + info.subId, "");
 
         String curOrigOp = sp.getString(keyOp, "");
+        String curOrigIso = sp.getString(keyIso, "");
         String curOrigName = sp.getString(keyName, "");
+        String curOrigDisp = sp.getString(keyDisp, "");
+
+        String infoOp = info.simOperator != null ? info.simOperator.trim() : "";
+        String infoIso = info.simCountryIso != null ? info.simCountryIso.trim().toLowerCase(Locale.ROOT) : "";
+        String mccDerivedIso = SimOriginResolver.mccToIso(infoOp);
+
+        // 防止旧版还原残留（simCountryIso 卡在伪装国码而 overrideIso 已空）污染原始备份
+        boolean infoOpLooksSpoofed = !lastMcc.isEmpty() && infoOp.equals(lastMcc)
+                && !info.networkOperator.isEmpty() && !infoOp.equals(info.networkOperator);
+        boolean infoIsoLooksSpoofed = (!lastIso.isEmpty() && infoIso.equalsIgnoreCase(lastIso)
+                && !mccDerivedIso.isEmpty() && !infoIso.equalsIgnoreCase(mccDerivedIso))
+                || (!mccDerivedIso.isEmpty() && !infoIso.isEmpty() && !infoIso.equalsIgnoreCase(mccDerivedIso));
+
         boolean opPolluted = !curOrigOp.isEmpty() && !lastMcc.isEmpty()
                 && curOrigOp.equals(lastMcc)
-                && !info.simOperator.isEmpty()
-                && !info.simOperator.equals(lastMcc);
+                && !infoOp.isEmpty()
+                && !infoOp.equals(lastMcc);
+        boolean isoPolluted = !curOrigIso.isEmpty() && !lastIso.isEmpty()
+                && curOrigIso.equalsIgnoreCase(lastIso)
+                && !infoIso.isEmpty()
+                && !infoIso.equalsIgnoreCase(lastIso);
         boolean namePolluted = !curOrigName.isEmpty() && !lastCar.isEmpty()
                 && curOrigName.equalsIgnoreCase(lastCar)
                 && !info.simOperatorName.isEmpty()
                 && !info.simOperatorName.equalsIgnoreCase(lastCar);
+        boolean dispPolluted = !curOrigDisp.isEmpty() && !lastCar.isEmpty()
+                && curOrigDisp.equalsIgnoreCase(lastCar)
+                && !info.subDisplayName.isEmpty()
+                && !info.subDisplayName.equalsIgnoreCase(lastCar);
 
         SharedPreferences.Editor ed = sp.edit();
         boolean changed = false;
 
-        if ((!sp.contains(keyOp) || opPolluted) && info.simOperator != null && info.simOperator.length() >= 5) {
-            if (lastMcc.isEmpty() || !info.simOperator.equals(lastMcc) || !sp.contains(keyOp)) {
-                ed.putString(keyOp, info.simOperator);
+        if ((!sp.contains(keyOp) || opPolluted) && SimOriginResolver.isValidPlmn(infoOp) && !infoOpLooksSpoofed) {
+            if (lastMcc.isEmpty() || !infoOp.equals(lastMcc)) {
+                ed.putString(keyOp, infoOp);
+                changed = true;
+            }
+        }
+        String candidateIso = !infoIsoLooksSpoofed && SimOriginResolver.isValidIso(infoIso)
+                ? infoIso
+                : (SimOriginResolver.isValidIso(mccDerivedIso) && !infoOpLooksSpoofed ? mccDerivedIso : "");
+        if ((!sp.contains(keyIso) || isoPolluted) && SimOriginResolver.isValidIso(candidateIso)) {
+            if (lastIso.isEmpty() || !candidateIso.equalsIgnoreCase(lastIso) || candidateIso.equalsIgnoreCase(mccDerivedIso)) {
+                ed.putString(keyIso, candidateIso.toLowerCase(Locale.ROOT));
                 changed = true;
             }
         }
         if (!sp.contains(keyName) || namePolluted) {
             String bestName = !info.simOperatorName.isEmpty() ? info.simOperatorName : info.networkOperatorName;
-            if (!bestName.isEmpty() && (lastCar.isEmpty() || !bestName.equalsIgnoreCase(lastCar) || !sp.contains(keyName))) {
+            if (!bestName.isEmpty() && (lastCar.isEmpty() || !bestName.equalsIgnoreCase(lastCar))) {
                 ed.putString(keyName, bestName);
                 changed = true;
             }
         }
-        if (!sp.contains(keyDisp) && !info.subDisplayName.isEmpty()) {
+        if ((!sp.contains(keyDisp) || dispPolluted) && !info.subDisplayName.isEmpty()) {
             if (lastCar.isEmpty() || !info.subDisplayName.equalsIgnoreCase(lastCar)) {
                 ed.putString(keyDisp, info.subDisplayName);
                 changed = true;
@@ -135,19 +174,21 @@ public final class OriginBackupStore {
         }
         if (changed) {
             ed.apply();
-            LogStore.info((opPolluted || namePolluted ? "已自动修正 SIM 原始参数 sub=" : "已备份 SIM 原始参数 sub=")
+            LogStore.info((opPolluted || isoPolluted || namePolluted || dispPolluted ? "已自动修正 SIM 原始参数 sub=" : "已备份 SIM 原始参数 sub=")
                     + info.subId
-                    + " op=" + info.simOperator
+                    + " op=" + infoOp
+                    + " iso=" + candidateIso
                     + " name=" + info.simOperatorName
                     + " disp=" + info.subDisplayName);
         }
     }
 
     public static OriginSnapshot getBackup(Context ctx, int subId) {
-        if (ctx == null || subId <= 0 || !isStorageUnlocked(ctx)) return new OriginSnapshot("", "", "");
+        if (ctx == null || subId <= 0 || !isStorageUnlocked(ctx)) return new OriginSnapshot("", "", "", "");
         SharedPreferences sp = prefs(ctx);
         return new OriginSnapshot(
                 sp.getString("orig_op_" + subId, ""),
+                sp.getString("orig_iso_" + subId, ""),
                 sp.getString("orig_name_" + subId, ""),
                 sp.getString("orig_disp_" + subId, "")
         );

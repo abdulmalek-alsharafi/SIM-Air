@@ -572,10 +572,13 @@ public final class PrivClient {
         // 先解除自动恢复守护，防止系统广播导致自动恢复与手动还原冲突
         OriginBackupStore.clearActiveProfile(context, sim.subId);
         OriginBackupStore.OriginSnapshot backup = OriginBackupStore.getBackup(context, sim.subId);
+        String lastIso = OriginBackupStore.getLastIso(context, sim.subId);
+        String lastCarrier = OriginBackupStore.getLastCarrier(context, sim.subId);
+        String lastMccMnc = OriginBackupStore.getLastMccMnc(context, sim.subId);
 
         ChannelStatus ch = inspectChannelStatus(context, false, false);
         if (ch.isRootActive()) {
-            return resetStealthViaRoot(context, sim, backup, t0);
+            return resetStealthViaRoot(context, sim, backup, lastIso, lastCarrier, lastMccMnc, t0);
         }
         if (!ch.isShizukuActive()) {
             return new StealthResult(false, false, true, sim.subId,
@@ -590,8 +593,12 @@ public final class PrivClient {
         args.putInt("subId", sim.subId);
         args.putInt("slotIndex", sim.slotIndex);
         args.putString("origSimOp", backup.origSimOp);
+        args.putString("origSimIso", backup.origSimIso);
         args.putString("origSimName", backup.origSimName);
         args.putString("origDisplayName", backup.origDisplayName);
+        args.putString("lastIso", lastIso);
+        args.putString("lastCarrier", lastCarrier);
+        args.putString("lastMccMnc", lastMccMnc);
 
         Bundle res = runInstrumentation(context, args);
         long elapsed = res != null ? res.getLong("elapsedMs", System.currentTimeMillis() - t0) : (System.currentTimeMillis() - t0);
@@ -606,8 +613,10 @@ public final class PrivClient {
         String msg = res.getString("msg", ok ? "已还原" : "还原失败");
         String detail = res.getString("detail", "");
         if (ok) {
-            return new StealthResult(true, partial, true, sim.subId,
-                    "已还原 SIM " + sim.getSlotNumber() + " 原始配置", msg, detail, elapsed);
+            String title = partial
+                    ? ("SIM " + sim.getSlotNumber() + " 还原部分生效")
+                    : ("已还原 SIM " + sim.getSlotNumber() + " 原始配置");
+            return new StealthResult(true, partial, true, sim.subId, title, msg, detail, elapsed);
         } else {
             return new StealthResult(false, false, true, sim.subId,
                     "还原失败 (SIM " + sim.getSlotNumber() + ")", msg, detail, elapsed);
@@ -618,6 +627,9 @@ public final class PrivClient {
             Context context,
             SimAuditInfo sim,
             OriginBackupStore.OriginSnapshot backup,
+            String lastIso,
+            String lastCarrier,
+            String lastMccMnc,
             long t0
     ) {
         SimAuditInfo before = SimInspector.inspectSim(context, sim.slotIndex, sim.subId);
@@ -630,9 +642,18 @@ public final class PrivClient {
             req.put("subId", sim.subId);
             req.put("slotIndex", sim.slotIndex);
             req.put("origSimOp", backup.origSimOp);
+            req.put("origSimIso", backup.origSimIso);
             req.put("origSimName", backup.origSimName);
             req.put("origDisplayName", backup.origDisplayName);
+            req.put("lastIso", lastIso);
+            req.put("lastCarrier", lastCarrier);
+            req.put("lastMccMnc", lastMccMnc);
             req.put("beforeSimOp", before.simOperator);
+            req.put("beforeSimIso", before.simCountryIso);
+            req.put("beforeNetOp", before.networkOperator);
+            req.put("beforeNetIso", before.networkCountryIso);
+            req.put("beforeNetName", before.networkOperatorName);
+            req.put("beforeOverrideCar", before.overrideCarrier);
 
             JSONObject resp = RootShell.callRootMain(context, req, 25_000L);
             if (resp == null) {
@@ -649,24 +670,57 @@ public final class PrivClient {
             int okLayers = resp.optInt("okLayers", 0);
             int totalLayers = resp.optInt("totalLayers", 0);
             String coreErr = resp.optString("coreErr", resp.optString("msg", "还原失败"));
+            String restoreIso = resp.optString("restoreIso", "").trim();
+            String restoreOp = resp.optString("restoreOp", "").trim();
+            boolean neutralized = resp.optBoolean("neutralized", false);
             List<String> notes = jsonArrayToList(resp.optJSONArray("notes"));
             for (String n : notes) {
                 LogStore.info("[ROOT] " + n);
             }
 
-            SimAuditInfo after = waitForRefreshFastThenFull(context, sim.slotIndex, sim.subId, PrivRunner.ACTION_RESET, "", "", false);
+            SimAuditInfo after = waitForRefreshFastThenFull(
+                    context, sim.slotIndex, sim.subId, PrivRunner.ACTION_RESET,
+                    restoreIso, restoreOp, !restoreOp.isEmpty());
             LogStore.audit("AFTER  " + after.toAuditLine());
             long elapsed = System.currentTimeMillis() - t0;
 
+            boolean isoVerified = restoreIso.isEmpty() || restoreIso.equalsIgnoreCase(after.simCountryIso);
+            boolean opVerified = restoreOp.isEmpty() || restoreOp.equals(after.simOperator);
+            if (isoVerified && !restoreIso.isEmpty()) {
+                notes.add("✓ [国家码校验] SIM 国家码已确认恢复为 " + after.simCountryIso.toUpperCase(Locale.ROOT));
+            } else if (!isoVerified) {
+                notes.add("! [国家码校验] 当前国家码仍为 " + (after.simCountryIso.isEmpty() ? "—" : after.simCountryIso)
+                        + "（期望 " + restoreIso.toUpperCase(Locale.ROOT)
+                        + "），请开关飞行模式 3 秒或重启手机以强制刷新基带缓存");
+            }
+            if (!opVerified) {
+                notes.add("! [编码校验] 当前 SIM 编码仍为 " + (after.simOperator.isEmpty() ? "—" : after.simOperator)
+                        + "（期望 " + restoreOp + "）");
+            }
+
+            if (coreOk && isoVerified && !after.hasOverride()) {
+                OriginBackupStore.backupIfAbsent(context, after);
+            }
+
+            boolean finalPartial = coreOk && (partial || !isoVerified || !opVerified || neutralized);
             String report = PrivRunner.buildSingleReport(sim.subId, notes, before, after, true);
-            String msg = coreOk
-                    ? ("Root 完成 " + okLayers + "/" + totalLayers + " 层 · SIM 隐蔽度 " + after.getSimStealthScore() + "/6")
-                    : coreErr;
+            String msg;
+            if (!coreOk) {
+                msg = coreErr;
+            } else if (!isoVerified) {
+                msg = "Root 覆写已清，但国家码仍为 " + after.simCountryIso.toUpperCase(Locale.ROOT) + "（建议开关飞行模式 3 秒）";
+            } else {
+                msg = "Root 国家码已恢复 " + after.simCountryIso.toUpperCase(Locale.ROOT)
+                        + " · 完成 " + okLayers + "/" + totalLayers + " 层";
+            }
 
             if (coreOk) {
-                LogStore.ok("==== NRFR PRO [ROOT] 还原成功 (" + okLayers + "/" + totalLayers + " 层, " + elapsed + "ms) ====");
-                return new StealthResult(true, partial, true, sim.subId,
-                        "已还原 SIM " + sim.getSlotNumber() + " 原始配置", msg, report, elapsed);
+                String title = finalPartial
+                        ? ("SIM " + sim.getSlotNumber() + " 还原部分生效")
+                        : ("已还原 SIM " + sim.getSlotNumber() + " 原始配置");
+                LogStore.ok("==== NRFR PRO [ROOT] 还原完成 (" + okLayers + "/" + totalLayers + " 层, iso="
+                        + after.simCountryIso + ", " + elapsed + "ms) ====");
+                return new StealthResult(true, finalPartial, true, sim.subId, title, msg, report, elapsed);
             } else {
                 LogStore.err("==== NRFR PRO [ROOT] 还原失败 (" + elapsed + "ms): " + coreErr + " ====", null);
                 return new StealthResult(false, false, true, sim.subId,
@@ -695,16 +749,18 @@ public final class PrivClient {
             String targetMccMnc,
             boolean deepMode
     ) {
-        if (action == PrivRunner.ACTION_RESET) {
-            try { Thread.sleep(450L); } catch (InterruptedException ignored) {}
-            return SimInspector.inspectSim(context, slotIndex, subId);
-        }
-        for (int i = 0; i < 10; i++) {
+        int maxAttempts = (action == PrivRunner.ACTION_RESET) ? 14 : 10;
+        for (int i = 0; i < maxAttempts; i++) {
             try { Thread.sleep(150L); } catch (InterruptedException ignored) {}
             SimAuditInfo quick = SimInspector.inspectSimBasic(context, slotIndex, subId);
-            boolean isoMatch = targetIso.isEmpty() || targetIso.equalsIgnoreCase(quick.simCountryIso);
-            boolean opMatch = !deepMode || targetMccMnc.isEmpty() || targetMccMnc.equals(quick.simOperator);
+            boolean isoMatch = targetIso == null || targetIso.isEmpty()
+                    || targetIso.equalsIgnoreCase(quick.simCountryIso);
+            boolean opMatch = !deepMode || targetMccMnc == null || targetMccMnc.isEmpty()
+                    || targetMccMnc.equals(quick.simOperator);
             if (isoMatch && opMatch) {
+                if (action == PrivRunner.ACTION_RESET) {
+                    try { Thread.sleep(150L); } catch (InterruptedException ignored) {}
+                }
                 break;
             }
         }
