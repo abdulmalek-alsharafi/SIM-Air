@@ -1948,12 +1948,16 @@ public final class MainActivity extends Activity {
                     OriginBackupStore.backupIfAbsent(MainActivity.this, info);
                 }
 
-                // 检测是否存在重启后配置失效的守护卡槽
+                // 检测是否存在重启后配置失效的守护卡槽（严格遵守 SIM 就绪、冷却窗口与本轮开机熔断保护）
                 boolean hasDrifted = false;
-                if (status.isReady() && autoRestoreEnabled && !busy && !autoRestoreAttempted) {
+                if (status.isReady() && autoRestoreEnabled && !busy && !autoRestoreAttempted
+                        && !AutoRestoreManager.isInCooldown(MainActivity.this)) {
                     for (SimAuditInfo s : scanned) {
                         OriginBackupStore.ActiveProfile p = OriginBackupStore.getActiveProfile(MainActivity.this, s.subId);
-                        if (p != null && AutoRestoreManager.needsRestore(s, p)) {
+                        if (p != null
+                                && SimInspector.isSimReadyForApply(MainActivity.this, s)
+                                && !AutoRestoreManager.isCircuitTripped(MainActivity.this, s.subId)
+                                && AutoRestoreManager.needsRestore(s, p)) {
                             hasDrifted = true;
                             break;
                         }
@@ -1999,7 +2003,7 @@ public final class MainActivity extends Activity {
             @Override
             public void run() {
                 final AutoRestoreManager.RunOutcome out = AutoRestoreManager.runSync(
-                        MainActivity.this, "ui_foreground", false, true, false);
+                        MainActivity.this, "ui_foreground", false, false, false);
                 final List<SimAuditInfo> refreshed = SimInspector.scanAllSims(MainActivity.this);
                 mainHandler.post(new Runnable() {
                     @Override

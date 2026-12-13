@@ -275,12 +275,17 @@ public final class PrivClient {
                     "MCC/MNC 格式不正确", "深度模式下的 MCC+MNC 需为 5~6 位纯数字（如 44010、310260）", "", 0);
         }
 
-        // 首次写入前自动备份原始卡信息，保障可精准还原
+        // 首次写入前自动备份原始卡信息，并刷新手动写入冷却窗口（同时解除该卡槽旧熔断），防止写入后系统 SIM_STATE_CHANGED 反向触发自动恢复循环
         OriginBackupStore.backupIfAbsent(context, sim);
+        AutoRestoreManager.notifyManualApply(context, sim.subId);
 
         ChannelStatus ch = inspectChannelStatus(context, false, false);
         if (ch.isRootActive()) {
-            return applyStealthViaRoot(context, sim, iso, carrierName, shortName, cleanMccMnc, deepMode, t0);
+            try {
+                return applyStealthViaRoot(context, sim, iso, carrierName, shortName, cleanMccMnc, deepMode, t0);
+            } finally {
+                AutoRestoreManager.notifyManualApply(context, sim.subId);
+            }
         }
         if (!ch.isShizukuActive()) {
             return new StealthResult(false, false, false, sim.subId,
@@ -302,7 +307,12 @@ public final class PrivClient {
         args.putString("mccMnc", cleanMccMnc);
         args.putBoolean("deepMode", deepMode);
 
-        Bundle res = runInstrumentation(context, args);
+        Bundle res;
+        try {
+            res = runInstrumentation(context, args);
+        } finally {
+            AutoRestoreManager.notifyManualApply(context, sim.subId);
+        }
         long elapsed = res != null ? res.getLong("elapsedMs", System.currentTimeMillis() - t0) : (System.currentTimeMillis() - t0);
         if (res == null) {
             LogStore.err("Instrumentation 无回传结果 (sub=" + sim.subId + ")", null);
@@ -570,9 +580,9 @@ public final class PrivClient {
             return new StealthResult(false, false, true, -1,
                     "未选择有效 SIM 卡", "请先选择要还原的 SIM 卡槽", "", 0);
         }
-        // 先解除自动恢复守护并标记手动还原窗口，防止后台广播/Job 与手动还原竞态冲突
+        // 先解除自动恢复守护并标记手动还原冷却窗口，防止后台广播/Job 与手动还原竞态冲突
         OriginBackupStore.clearActiveProfile(context, sim.subId);
-        AutoRestoreManager.notifyManualReset();
+        AutoRestoreManager.notifyManualReset(context, sim.subId);
         OriginBackupStore.OriginSnapshot backup = OriginBackupStore.getBackup(context, sim.subId);
         String lastIso = OriginBackupStore.getLastIso(context, sim.subId);
         String lastCarrier = OriginBackupStore.getLastCarrier(context, sim.subId);
@@ -580,7 +590,11 @@ public final class PrivClient {
 
         ChannelStatus ch = inspectChannelStatus(context, false, false);
         if (ch.isRootActive()) {
-            return resetStealthViaRoot(context, sim, backup, lastIso, lastCarrier, lastMccMnc, t0);
+            try {
+                return resetStealthViaRoot(context, sim, backup, lastIso, lastCarrier, lastMccMnc, t0);
+            } finally {
+                AutoRestoreManager.notifyManualReset(context, sim.subId);
+            }
         }
         if (!ch.isShizukuActive()) {
             return new StealthResult(false, false, true, sim.subId,
@@ -602,7 +616,12 @@ public final class PrivClient {
         args.putString("lastCarrier", lastCarrier);
         args.putString("lastMccMnc", lastMccMnc);
 
-        Bundle res = runInstrumentation(context, args);
+        Bundle res;
+        try {
+            res = runInstrumentation(context, args);
+        } finally {
+            AutoRestoreManager.notifyManualReset(context, sim.subId);
+        }
         long elapsed = res != null ? res.getLong("elapsedMs", System.currentTimeMillis() - t0) : (System.currentTimeMillis() - t0);
         if (res == null) {
             LogStore.err("还原失败：Instrumentation 无回传结果 (sub=" + sim.subId + ")", null);

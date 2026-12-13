@@ -9,11 +9,13 @@ import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 import com.github.nrfr.pro.MainActivity;
 import com.github.nrfr.pro.R;
 import com.github.nrfr.pro.model.SimAuditInfo;
@@ -44,15 +46,198 @@ public final class AutoRestoreManager {
     public static final int JOB_ID_WIFI = 2302;
     public static final String EXTRA_FROM_NOTIFICATION = "extra_from_notification";
 
-    private static final long MIN_COOLDOWN_MS = 10_000L;
+    private static final String GUARD_PREFS = "nrfr_auto_restore_guard";
+    private static final String KEY_LAST_RUN_BOOT = "last_run_boot";
+    private static final String KEY_LAST_RUN_ELAPSED = "last_run_elapsed";
+    private static final String KEY_LAST_MANUAL_BOOT = "last_manual_boot";
+    private static final String KEY_LAST_MANUAL_ELAPSED = "last_manual_elapsed";
+    private static final String KEY_TRIPPED_PREFIX = "tripped_boot_sub_";
+    private static final String KEY_ATTEMPT_BOOT_PREFIX = "attempt_boot_sub_";
+    private static final String KEY_ATTEMPT_CNT_PREFIX = "attempt_cnt_sub_";
+
+    private static final long MIN_COOLDOWN_MS = 30_000L;
+    private static final long MANUAL_COOLDOWN_MS = 45_000L;
+    private static final int MAX_AUTO_ATTEMPTS_PER_BOOT = 2;
+
     private static final ExecutorService BG = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
     private static volatile long lastRunElapsedMs = 0L;
-    private static volatile long lastManualResetElapsedMs = 0L;
+    private static volatile long lastManualActionElapsedMs = 0L;
 
     public static void notifyManualReset() {
-        lastManualResetElapsedMs = SystemClock.elapsedRealtime();
+        lastManualActionElapsedMs = SystemClock.elapsedRealtime();
+    }
+
+    public static void notifyManualReset(Context context, int subId) {
+        recordManualAction(context, subId);
+    }
+
+    public static void notifyManualApply(Context context, int subId) {
+        recordManualAction(context, subId);
+    }
+
+    private static void recordManualAction(Context context, int subId) {
+        long now = SystemClock.elapsedRealtime();
+        lastManualActionElapsedMs = now;
+        if (context == null) return;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (!OriginBackupStore.isStorageUnlocked(appCtx)) return;
+            SharedPreferences.Editor ed = guardPrefs(appCtx).edit();
+            ed.putString(KEY_LAST_MANUAL_BOOT, getBootToken(appCtx));
+            ed.putLong(KEY_LAST_MANUAL_ELAPSED, now);
+            if (subId > 0) {
+                ed.remove(KEY_TRIPPED_PREFIX + subId);
+                ed.remove(KEY_ATTEMPT_BOOT_PREFIX + subId);
+                ed.remove(KEY_ATTEMPT_CNT_PREFIX + subId);
+            }
+            ed.apply();
+        } catch (Throwable ignored) {}
+    }
+
+    public static boolean isCircuitTripped(Context context, int subId) {
+        if (context == null || subId <= 0) return false;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (!OriginBackupStore.isStorageUnlocked(appCtx)) return false;
+            SharedPreferences sp = guardPrefs(appCtx);
+            String boot = getBootToken(appCtx);
+            if (boot.equals(sp.getString(KEY_TRIPPED_PREFIX + subId, ""))) {
+                return true;
+            }
+            if (boot.equals(sp.getString(KEY_ATTEMPT_BOOT_PREFIX + subId, ""))) {
+                int attempts = sp.getInt(KEY_ATTEMPT_CNT_PREFIX + subId, 0);
+                if (attempts >= MAX_AUTO_ATTEMPTS_PER_BOOT) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    public static boolean isInCooldown(Context context) {
+        long now = SystemClock.elapsedRealtime();
+        if (lastManualActionElapsedMs > 0L && (now - lastManualActionElapsedMs) < MANUAL_COOLDOWN_MS) {
+            return true;
+        }
+        if (lastRunElapsedMs > 0L && (now - lastRunElapsedMs) < MIN_COOLDOWN_MS) {
+            return true;
+        }
+        if (context == null) return false;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (!OriginBackupStore.isStorageUnlocked(appCtx)) return false;
+            SharedPreferences sp = guardPrefs(appCtx);
+            String boot = getBootToken(appCtx);
+            if (boot.equals(sp.getString(KEY_LAST_MANUAL_BOOT, ""))) {
+                long saved = sp.getLong(KEY_LAST_MANUAL_ELAPSED, 0L);
+                if (saved > 0L && now >= saved && (now - saved) < MANUAL_COOLDOWN_MS) {
+                    return true;
+                }
+            }
+            if (boot.equals(sp.getString(KEY_LAST_RUN_BOOT, ""))) {
+                long saved = sp.getLong(KEY_LAST_RUN_ELAPSED, 0L);
+                if (saved > 0L && now >= saved && (now - saved) < MIN_COOLDOWN_MS) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    /**
+     * 广播前置门禁：在冷却期、已有任务在跑、或全部守护卡槽本轮均已熔断时直接拦截，零后台线程开销。
+     */
+    public static boolean shouldAcceptBackgroundBroadcast(Context context, String trigger) {
+        if (context == null) return false;
+        if (RUNNING.get()) return false;
+        if (isInCooldown(context)) return false;
+        List<OriginBackupStore.ActiveProfile> profiles = OriginBackupStore.getAllActiveProfiles(context);
+        if (profiles.isEmpty()) return false;
+        for (OriginBackupStore.ActiveProfile p : profiles) {
+            if (!isCircuitTripped(context, p.subId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void markAutoRunFinished(Context context) {
+        long now = SystemClock.elapsedRealtime();
+        lastRunElapsedMs = now;
+        if (context == null) return;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (!OriginBackupStore.isStorageUnlocked(appCtx)) return;
+            guardPrefs(appCtx).edit()
+                    .putString(KEY_LAST_RUN_BOOT, getBootToken(appCtx))
+                    .putLong(KEY_LAST_RUN_ELAPSED, now)
+                    .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static int incrementBootAttempt(Context context, int subId) {
+        if (context == null || subId <= 0) return 1;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (!OriginBackupStore.isStorageUnlocked(appCtx)) return 1;
+            SharedPreferences sp = guardPrefs(appCtx);
+            String boot = getBootToken(appCtx);
+            int cur = boot.equals(sp.getString(KEY_ATTEMPT_BOOT_PREFIX + subId, ""))
+                    ? sp.getInt(KEY_ATTEMPT_CNT_PREFIX + subId, 0) : 0;
+            int next = cur + 1;
+            sp.edit()
+                    .putString(KEY_ATTEMPT_BOOT_PREFIX + subId, boot)
+                    .putInt(KEY_ATTEMPT_CNT_PREFIX + subId, next)
+                    .apply();
+            return next;
+        } catch (Throwable ignored) {
+            return 1;
+        }
+    }
+
+    private static void tripCircuitForBoot(Context context, int subId) {
+        if (context == null || subId <= 0) return;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (!OriginBackupStore.isStorageUnlocked(appCtx)) return;
+            guardPrefs(appCtx).edit()
+                    .putString(KEY_TRIPPED_PREFIX + subId, getBootToken(appCtx))
+                    .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static void clearCircuitForProfiles(Context context, List<OriginBackupStore.ActiveProfile> profiles) {
+        if (context == null || profiles == null || profiles.isEmpty()) return;
+        try {
+            Context appCtx = context.getApplicationContext();
+            if (!OriginBackupStore.isStorageUnlocked(appCtx)) return;
+            SharedPreferences.Editor ed = guardPrefs(appCtx).edit();
+            for (OriginBackupStore.ActiveProfile p : profiles) {
+                if (p != null && p.subId > 0) {
+                    ed.remove(KEY_TRIPPED_PREFIX + p.subId);
+                    ed.remove(KEY_ATTEMPT_BOOT_PREFIX + p.subId);
+                    ed.remove(KEY_ATTEMPT_CNT_PREFIX + p.subId);
+                }
+            }
+            ed.apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static SharedPreferences guardPrefs(Context context) {
+        return context.getApplicationContext().getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE);
+    }
+
+    private static String getBootToken(Context context) {
+        try {
+            int bc = Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+            if (bc >= 0) {
+                return "bc_" + bc;
+            }
+        } catch (Throwable ignored) {}
+        long approxBootMin = Math.max(0L, (System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 60_000L);
+        return "bt_" + approxBootMin;
     }
 
     public interface AutoRestoreListener {
@@ -70,6 +255,7 @@ public final class AutoRestoreManager {
         public static final int STATUS_RESTORED_OK = 5;
         public static final int STATUS_RESTORE_FAILED = 6;
         public static final int STATUS_NO_SIM_READY = 7;
+        public static final int STATUS_CIRCUIT_TRIPPED = 8;
 
         public final int status;
         public final StealthResult result;
@@ -143,11 +329,10 @@ public final class AutoRestoreManager {
             return new RunOutcome(RunOutcome.STATUS_SKIPPED_NO_PROFILES, null);
         }
 
-        long nowElapsed = SystemClock.elapsedRealtime();
-        boolean manualResetCooling = lastManualResetElapsedMs > 0L
-                && (nowElapsed - lastManualResetElapsedMs) < MIN_COOLDOWN_MS;
-        long runCooldown = "sim_loaded".equals(trigger) ? 2_500L : MIN_COOLDOWN_MS;
-        if (!forceBypassCooldown && (manualResetCooling || (lastRunElapsedMs > 0L && (nowElapsed - lastRunElapsedMs) < runCooldown))) {
+        boolean isManualForceCheck = forceBypassCooldown && "ui_manual_check".equals(trigger);
+        if (isManualForceCheck) {
+            clearCircuitForProfiles(appCtx, savedProfiles);
+        } else if (!forceBypassCooldown && isInCooldown(appCtx)) {
             return new RunOutcome(RunOutcome.STATUS_SKIPPED_BUSY_OR_COOLDOWN, null);
         }
 
@@ -199,11 +384,16 @@ public final class AutoRestoreManager {
                 OriginBackupStore.backupIfAbsent(appCtx, s);
             }
 
-            // 3. 逐卡比对漂移状态（幂等检查：只恢复已就绪且失效/漂移的卡槽）
+            // 3. 逐卡比对漂移状态（幂等检查：只恢复已就绪、未触发本轮开机熔断且失效/漂移的卡槽）
             List<OriginBackupStore.ActiveProfile> needRestoreList = new ArrayList<>();
+            boolean skippedByCircuit = false;
             for (SimAuditInfo sim : sims) {
                 OriginBackupStore.ActiveProfile profile = OriginBackupStore.getActiveProfile(appCtx, sim.subId);
                 if (profile != null && SimInspector.isSimReadyForApply(appCtx, sim) && needsRestore(sim, profile)) {
+                    if (!isManualForceCheck && isCircuitTripped(appCtx, sim.subId)) {
+                        skippedByCircuit = true;
+                        continue;
+                    }
                     needRestoreList.add(new OriginBackupStore.ActiveProfile(
                             sim.subId,
                             sim.slotIndex,
@@ -218,6 +408,10 @@ public final class AutoRestoreManager {
 
             if (needRestoreList.isEmpty()) {
                 cancelScheduledJobs(appCtx);
+                if (skippedByCircuit) {
+                    LogStore.info("[AUTO:" + trigger + "] 守护卡槽已触发本轮开机熔断保护，跳过后台重复写入");
+                    return new RunOutcome(RunOutcome.STATUS_CIRCUIT_TRIPPED, null);
+                }
                 dismissNotification(appCtx);
                 return new RunOutcome(RunOutcome.STATUS_ALREADY_CLEAN, null);
             }
@@ -235,21 +429,46 @@ public final class AutoRestoreManager {
                 return new RunOutcome(RunOutcome.STATUS_ALREADY_CLEAN, null);
             }
 
-            lastRunElapsedMs = SystemClock.elapsedRealtime();
             LogStore.info("[AUTO:" + trigger + "] 通过 " + ch.activeShortLabel() + " 检测到 " + finalTargets.size() + " 张 SIM 掩埋已失效，开始自动恢复…");
 
-            // 4. 一次批处理恢复全部失效卡槽
-            StealthResult res = PrivClient.applyStealthBatch(appCtx, finalTargets, trigger);
+            // 4. 一次批处理恢复全部失效卡槽；冷却计时严格记录在执行结束后，彻底杜绝自触发循环
+            StealthResult res = null;
+            try {
+                res = PrivClient.applyStealthBatch(appCtx, finalTargets, trigger);
+            } finally {
+                markAutoRunFinished(appCtx);
+            }
+
+            // 5. 写入后逐卡校验并维护本轮开机熔断保护
+            cancelScheduledJobs(appCtx);
             if (res.ok) {
-                cancelScheduledJobs(appCtx);
                 OriginBackupStore.recordAutoRestoreResult(appCtx, res.summary);
-                if (!"ui_foreground".equals(trigger)) {
+                List<SimAuditInfo> afterSims = SimInspector.scanAllSims(appCtx);
+                for (OriginBackupStore.ActiveProfile p : finalTargets) {
+                    int attempts = incrementBootAttempt(appCtx, p.subId);
+                    SimAuditInfo after = findSimBySubId(afterSims, p.subId);
+                    boolean stillDrifted = after == null || needsRestore(after, p);
+                    if (stillDrifted) {
+                        tripCircuitForBoot(appCtx, p.subId);
+                        LogStore.warn("[AUTO:" + trigger + "] SIM" + (p.slotIndex + 1) + "(sub=" + p.subId
+                                + ") 恢复后系统仍未回读到目标值，已触发本轮开机熔断保护（防止循环写入，重启或手动重新应用后解除）");
+                    } else if (attempts >= MAX_AUTO_ATTEMPTS_PER_BOOT) {
+                        tripCircuitForBoot(appCtx, p.subId);
+                        LogStore.info("[AUTO:" + trigger + "] SIM" + (p.slotIndex + 1) + "(sub=" + p.subId
+                                + ") 已达本轮开机自动恢复上限(" + attempts + "次)，锁定停止后续后台重试");
+                    }
+                }
+                if (!"ui_foreground".equals(trigger) && !"ui_manual_check".equals(trigger)) {
                     showRestoredNotification(appCtx, res);
                 } else {
                     dismissNotification(appCtx);
                 }
             } else {
-                LogStore.warn("[AUTO:" + trigger + "] 自动恢复未成功: " + res.summary);
+                for (OriginBackupStore.ActiveProfile p : finalTargets) {
+                    incrementBootAttempt(appCtx, p.subId);
+                    tripCircuitForBoot(appCtx, p.subId);
+                }
+                LogStore.warn("[AUTO:" + trigger + "] 自动恢复未成功并已触发本轮开机熔断: " + res.summary);
                 if (allowNotifyWaiting) {
                     showWaitingChannelNotification(appCtx, savedProfiles, ch);
                 }
@@ -474,6 +693,14 @@ public final class AutoRestoreManager {
             }
         }
         return !foundGuarded;
+    }
+
+    private static SimAuditInfo findSimBySubId(List<SimAuditInfo> sims, int subId) {
+        if (sims == null) return null;
+        for (SimAuditInfo s : sims) {
+            if (s != null && s.subId == subId) return s;
+        }
+        return null;
     }
 
     private static void sleepQuiet(long ms) {

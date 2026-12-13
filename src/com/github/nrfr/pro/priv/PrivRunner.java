@@ -242,32 +242,18 @@ public final class PrivRunner {
         }
 
         // Layer 2: 全维度 CarrierConfig 覆盖 (ISO + SPN + PNN + OPL + SPDI + EHPLMN + 防漫游)
+        // Android 15/16/17 (API 35+，含澎湃OS 2/3/4) 直接使用单次运行时覆写 (persistent=false)，
+        // 严禁在单次应用内重复叠写 overrideConfig 或强行调用 updateConfigForPhoneId("LOADED")，
+        // 防止触发澎湃OS 3 / 高版本 ROM 的 Telephony/基带重载异常与看门狗关机。
         r.totalLayers++;
         PersistableBundle pb = buildStealthCarrierConfig(iso, carrier, shortName, mccMnc, r.before.networkOperator);
-        String l2Err = invokeCarrierConfigOverride(context, subId, pb, true, r.notes);
+        boolean allowPersistent = Build.VERSION.SDK_INT < 35;
+        String l2Err = invokeCarrierConfigOverride(context, subId, pb, allowPersistent, r.notes);
         if (l2Err == null) {
             r.coreOk = true;
             r.okLayers++;
-            // 针对澎湃OS 3 / 高版本 Android 静默吞掉 persistent=true 的情况：主动回读校验，未命中则自动降级 persistent=false + 直连 Binder
-            if (iso.length() == 2) {
-                sleepQuiet(180);
-                PersistableBundle verifyCfg = SimInspector.queryCarrierConfigDelegated(context, subId);
-                String rbIso = verifyCfg != null ? verifyCfg.getString("sim_country_iso_override_string", "") : "";
-                if (!iso.equalsIgnoreCase(rbIso)) {
-                    LogStore.warn("Layer2 持久化覆写回读未命中 (readIso=" + fmtVal(rbIso)
-                            + ", target=" + iso + ")，自动降级运行时覆写 (persistent=false) + 直连 Binder");
-                    String mErr = invokeCarrierConfigViaManager(context, subId, pb, false, null);
-                    String bErr = invokeCarrierConfigViaBinder(subId, pb, false, null);
-                    invokeUpdateConfigForPhoneId(phoneId, "LOADED");
-                    sleepQuiet(180);
-                    PersistableBundle verifyCfg2 = SimInspector.queryCarrierConfigDelegated(context, subId);
-                    String rbIso2 = verifyCfg2 != null ? verifyCfg2.getString("sim_country_iso_override_string", "") : "";
-                    LogStore.info("Layer2 降级回读结果 readIso=" + fmtVal(rbIso2)
-                            + " (mgr=" + (mErr == null ? "OK" : mErr) + ", binder=" + (bErr == null ? "OK" : bErr) + ")");
-                }
-            }
             r.notes.add("✓ [配置层] CarrierConfig 全维度覆写 (" + pb.size() + " 项键) 已下发");
-            LogStore.ok("Layer2(CarrierConfig) OK keys=" + pb.size());
+            LogStore.ok("Layer2(CarrierConfig) OK keys=" + pb.size() + " persistentAllowed=" + allowPersistent);
         } else {
             r.coreErr = l2Err;
             r.notes.add("✗ [配置层] CarrierConfig 覆写失败: " + l2Err);
@@ -303,11 +289,6 @@ public final class PrivRunner {
         }
 
         r.after = waitForRefresh(context, slotIndex, subId, ACTION_SET, iso, mccMnc, deepMode);
-        if (r.coreOk && iso.length() == 2 && !iso.equalsIgnoreCase(r.after.simCountryIso)) {
-            invokeUpdateConfigForPhoneId(phoneId, "LOADED");
-            sleepQuiet(250);
-            r.after = SimInspector.inspectSim(context, slotIndex, subId);
-        }
         if (r.coreOk && iso.length() == 2 && !iso.equalsIgnoreCase(r.after.simCountryIso)) {
             String simSt = SimInspector.getSimStateLabel(context, slotIndex);
             if (!"READY".equalsIgnoreCase(simSt) && !"LOADED".equalsIgnoreCase(simSt)) {
@@ -350,7 +331,8 @@ public final class PrivRunner {
         boolean neutralizedLegacyPersistent = false;
 
         // 1. 先在当前（伪装态）CarrierId 下预清一次 CarrierConfig，避免持久化 XML 按伪装 CID 命名而残留
-        String preClearErr = invokeCarrierConfigOverride(context, subId, null, true, null);
+        boolean allowPersistentClear = Build.VERSION.SDK_INT < 35;
+        String preClearErr = invokeCarrierConfigOverride(context, subId, null, allowPersistentClear, null);
         if (preClearErr == null) {
             LogStore.info("Phase1(Pre-clear spoofed-CID CarrierConfig) OK");
         } else {
@@ -421,7 +403,7 @@ public final class PrivRunner {
 
         // 5. 最终彻底清空 CarrierConfig（同时清除原始 CarrierId 下的持久化 XML）
         totalLayers++;
-        String ccErr = invokeCarrierConfigOverride(context, subId, null, true, null);
+        String ccErr = invokeCarrierConfigOverride(context, subId, null, allowPersistentClear, null);
         if (ccErr == null) {
             coreCarrierConfigOk = true;
             okLayers++;
@@ -449,7 +431,9 @@ public final class PrivRunner {
             } else {
                 stepNotes.add("✓ [配置层] CarrierConfig 覆盖已彻底清空" + (pulseSent ? "（含国家码实时回写）" : ""));
                 LogStore.ok("Layer2(Reset CarrierConfig) OK");
-                invokeUpdateConfigForPhoneId(phoneId, "LOADED");
+                if (!isXiaomiHyperOrMiui()) {
+                    invokeUpdateConfigForPhoneId(phoneId, "LOADED");
+                }
             }
         } else {
             coreErr = ccErr;
@@ -775,21 +759,19 @@ public final class PrivRunner {
                 Class<?> stub = Class.forName("com.android.internal.telephony.ISub$Stub");
                 Object isub = stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
                 if (isub != null) {
-                    String[] pkgs = new String[]{context.getPackageName(), "com.android.shell", "android", null};
-                    for (String pkg : pkgs) {
-                        try {
-                            Method m = isub.getClass().getMethod(
-                                    "getActiveSubscriptionInfo", int.class, String.class, String.class);
-                            Object r = m.invoke(isub, subId, pkg, null);
-                            if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
-                        } catch (Throwable ignored) {}
-                        try {
-                            Method m = isub.getClass().getMethod(
-                                    "getActiveSubscriptionInfo", int.class, String.class);
-                            Object r = m.invoke(isub, subId, pkg);
-                            if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
-                        } catch (Throwable ignored) {}
-                    }
+                    String pkg = context.getPackageName();
+                    try {
+                        Method m = isub.getClass().getMethod(
+                                "getActiveSubscriptionInfo", int.class, String.class, String.class);
+                        Object r = m.invoke(isub, subId, pkg, null);
+                        if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
+                    } catch (Throwable ignored) {}
+                    try {
+                        Method m = isub.getClass().getMethod(
+                                "getActiveSubscriptionInfo", int.class, String.class);
+                        Object r = m.invoke(isub, subId, pkg);
+                        if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
+                    } catch (Throwable ignored) {}
                 }
             }
         } catch (Throwable ignored) {}
@@ -809,12 +791,12 @@ public final class PrivRunner {
                 }
             }
         } catch (Throwable ignored) {}
-        // 2. 兜底直连 IPhoneSubInfo Binder（先委派上下文，再 ShizukuBinderWrapper）
+        // 2. 兜底直连 IPhoneSubInfo Binder（先本包名委派上下文，再 ShizukuBinderWrapper）
         try {
             IBinder raw = SimInspector.getSystemServiceBinder("iphonesubinfo");
             if (raw != null) {
                 String imsi = SimOriginResolver.queryRealImsi(
-                        subId, raw, new String[]{context.getPackageName(), "com.android.shell", "android", null});
+                        subId, raw, new String[]{context.getPackageName()});
                 if (!imsi.isEmpty()) return imsi;
                 if (SimInspector.isShizukuUsable()) {
                     imsi = SimOriginResolver.queryRealImsi(
@@ -890,29 +872,47 @@ public final class PrivRunner {
             Context context, int slotIndex, int subId,
             int action, String targetIso, String targetMccMnc, boolean deepMode
     ) {
-        SimAuditInfo latest = SimInspector.inspectSim(context, slotIndex, subId);
-        int maxAttempts = (action == ACTION_RESET) ? 14 : 10;
+        // 轮询阶段仅做零额外 IPC 的基础字段探测，避免高频冲击系统 Binder；结束后仅做 1 次完整审计回读
+        int maxAttempts = (action == ACTION_RESET) ? 12 : 8;
         for (int i = 0; i < maxAttempts; i++) {
             sleepQuiet(150);
-            latest = SimInspector.inspectSim(context, slotIndex, subId);
+            SimAuditInfo quick = SimInspector.inspectSimBasic(context, slotIndex, subId);
             if (action == ACTION_RESET) {
                 boolean isoOk = targetIso == null || targetIso.isEmpty()
-                        || targetIso.equalsIgnoreCase(latest.simCountryIso);
+                        || targetIso.equalsIgnoreCase(quick.simCountryIso);
                 boolean opOk = !deepMode || targetMccMnc == null || targetMccMnc.isEmpty()
-                        || targetMccMnc.equals(latest.simOperator);
-                if (!latest.hasOverride() && isoOk && opOk) {
-                    sleepQuiet(120);
-                    return SimInspector.inspectSim(context, slotIndex, subId);
+                        || targetMccMnc.equals(quick.simOperator);
+                if (isoOk && opOk) {
+                    sleepQuiet(150);
+                    break;
                 }
             } else {
-                boolean isoMatch = targetIso.isEmpty() || targetIso.equalsIgnoreCase(latest.simCountryIso);
-                boolean opMatch = !deepMode || targetMccMnc.isEmpty() || targetMccMnc.equals(latest.simOperator);
+                boolean isoMatch = targetIso == null || targetIso.isEmpty()
+                        || targetIso.equalsIgnoreCase(quick.simCountryIso);
+                boolean opMatch = !deepMode || targetMccMnc == null || targetMccMnc.isEmpty()
+                        || targetMccMnc.equals(quick.simOperator);
                 if (isoMatch && opMatch) {
-                    return latest;
+                    break;
                 }
             }
         }
-        return latest;
+        SimAuditInfo full = SimInspector.inspectSim(context, slotIndex, subId);
+        if (action == ACTION_RESET && full.hasOverride()) {
+            sleepQuiet(200);
+            full = SimInspector.inspectSim(context, slotIndex, subId);
+        }
+        return full;
+    }
+
+    private static boolean isXiaomiHyperOrMiui() {
+        String m = Build.MANUFACTURER != null ? Build.MANUFACTURER.toLowerCase(Locale.ROOT) : "";
+        String b = Build.BRAND != null ? Build.BRAND.toLowerCase(Locale.ROOT) : "";
+        if (m.contains("xiaomi") || b.contains("xiaomi") || b.contains("redmi") || b.contains("poco")) {
+            return true;
+        }
+        String hyper = com.github.nrfr.pro.core.DeviceEnvDetector.getProp("ro.mi.os.version.name");
+        String miui = com.github.nrfr.pro.core.DeviceEnvDetector.getProp("ro.miui.ui.version.name");
+        return !hyper.isEmpty() || !miui.isEmpty();
     }
 
     private static void waitForShizuku() {

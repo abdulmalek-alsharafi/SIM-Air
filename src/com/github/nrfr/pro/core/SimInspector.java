@@ -411,19 +411,18 @@ public final class SimInspector {
                 Class<?> stub = Class.forName("com.android.internal.telephony.ICarrierConfigLoader$Stub");
                 Object loader = stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
                 if (loader != null) {
-                    String[] pkgs = new String[]{context.getPackageName(), "com.android.shell", "android", null};
-                    for (String pkg : pkgs) {
-                        try {
-                            Method m = loader.getClass().getMethod("getConfigForSubIdWithFeature", int.class, String.class, String.class);
-                            Object r = m.invoke(loader, subId, pkg, null);
-                            if (r instanceof PersistableBundle && !((PersistableBundle) r).isEmpty()) return (PersistableBundle) r;
-                        } catch (Throwable ignored) {}
-                        try {
-                            Method m = loader.getClass().getMethod("getConfigForSubId", int.class, String.class);
-                            Object r = m.invoke(loader, subId, pkg);
-                            if (r instanceof PersistableBundle && !((PersistableBundle) r).isEmpty()) return (PersistableBundle) r;
-                        } catch (Throwable ignored) {}
-                    }
+                    // 委派态下仅传真实自身包名，严禁伪造 android / com.android.shell / null 触发安全审计异常
+                    String pkg = context.getPackageName();
+                    try {
+                        Method m = loader.getClass().getMethod("getConfigForSubIdWithFeature", int.class, String.class, String.class);
+                        Object r = m.invoke(loader, subId, pkg, null);
+                        if (r instanceof PersistableBundle && !((PersistableBundle) r).isEmpty()) return (PersistableBundle) r;
+                    } catch (Throwable ignored) {}
+                    try {
+                        Method m = loader.getClass().getMethod("getConfigForSubId", int.class, String.class);
+                        Object r = m.invoke(loader, subId, pkg);
+                        if (r instanceof PersistableBundle && !((PersistableBundle) r).isEmpty()) return (PersistableBundle) r;
+                    } catch (Throwable ignored) {}
                 }
             }
         } catch (Throwable ignored) {}
@@ -445,19 +444,17 @@ public final class SimInspector {
                 Class<?> stub = Class.forName("com.android.internal.telephony.ISub$Stub");
                 Object isub = stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
                 if (isub != null) {
-                    String[] pkgs = new String[]{context.getPackageName(), "com.android.shell", "android", null};
-                    for (String pkg : pkgs) {
-                        try {
-                            Method m = isub.getClass().getMethod("getActiveSubscriptionInfo", int.class, String.class, String.class);
-                            Object r = m.invoke(isub, subId, pkg, null);
-                            if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
-                        } catch (Throwable ignored) {}
-                        try {
-                            Method m = isub.getClass().getMethod("getActiveSubscriptionInfo", int.class, String.class);
-                            Object r = m.invoke(isub, subId, pkg);
-                            if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
-                        } catch (Throwable ignored) {}
-                    }
+                    String pkg = context.getPackageName();
+                    try {
+                        Method m = isub.getClass().getMethod("getActiveSubscriptionInfo", int.class, String.class, String.class);
+                        Object r = m.invoke(isub, subId, pkg, null);
+                        if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
+                    } catch (Throwable ignored) {}
+                    try {
+                        Method m = isub.getClass().getMethod("getActiveSubscriptionInfo", int.class, String.class);
+                        Object r = m.invoke(isub, subId, pkg);
+                        if (r instanceof SubscriptionInfo) return (SubscriptionInfo) r;
+                    } catch (Throwable ignored) {}
                 }
             }
         } catch (Throwable ignored) {}

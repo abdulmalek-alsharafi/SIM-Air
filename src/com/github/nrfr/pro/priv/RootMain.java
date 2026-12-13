@@ -478,7 +478,9 @@ public final class RootMain {
                 }
             } else {
                 notes.add("✓ [配置层] CarrierConfig 覆盖已彻底清空" + (pulseSent ? "（含国家码实时回写）" : ""));
-                invokeUpdateConfigForPhoneId(phoneId, "LOADED");
+                if (!isXiaomiHyperOrMiui()) {
+                    invokeUpdateConfigForPhoneId(phoneId, "LOADED");
+                }
             }
         } else {
             coreErr = ccErr;
@@ -587,6 +589,17 @@ public final class RootMain {
             Method m = loader.getClass().getMethod("updateConfigForPhoneId", int.class, String.class);
             m.invoke(loader, phoneId, simState);
         } catch (Throwable ignored) {}
+    }
+
+    private static boolean isXiaomiHyperOrMiui() {
+        String m = Build.MANUFACTURER != null ? Build.MANUFACTURER.toLowerCase(Locale.ROOT) : "";
+        String b = Build.BRAND != null ? Build.BRAND.toLowerCase(Locale.ROOT) : "";
+        if (m.contains("xiaomi") || b.contains("xiaomi") || b.contains("redmi") || b.contains("poco")) {
+            return true;
+        }
+        String hyper = com.github.nrfr.pro.core.DeviceEnvDetector.getProp("ro.mi.os.version.name");
+        String miui = com.github.nrfr.pro.core.DeviceEnvDetector.getProp("ro.miui.ui.version.name");
+        return !hyper.isEmpty() || !miui.isEmpty();
     }
 
     private static int resolvePhoneId(int subId, int fallbackSlotIndex) {

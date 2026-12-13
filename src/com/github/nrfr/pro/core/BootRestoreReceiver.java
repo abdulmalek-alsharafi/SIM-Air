@@ -32,18 +32,24 @@ public class BootRestoreReceiver extends BroadcastReceiver {
             trigger = "pkg_replaced";
             isBoot = false;
         } else if ("android.intent.action.SIM_STATE_CHANGED".equals(action)) {
+            // 仅响应最终 LOADED 状态，不再响应过渡态 READY，避免双广播连续撞击系统服务
             String ss = intent.getStringExtra("ss");
-            if (!"LOADED".equals(ss) && !"READY".equals(ss)) {
+            if (!"LOADED".equals(ss)) {
                 return;
             }
-            trigger = "sim_" + ss.toLowerCase();
+            trigger = "sim_loaded";
             isBoot = false;
         } else {
             return;
         }
 
+        // 冷却期 / 已有任务在跑 / 全部守护卡槽本轮均已熔断时直接静默放行，绝不拉起后台线程与提权通道
+        if (!isBoot && !AutoRestoreManager.shouldAcceptBackgroundBroadcast(appCtx, trigger)) {
+            return;
+        }
+
         LogStore.init(appCtx);
-        LogStore.info("BootRestoreReceiver 收到事件: " + action);
+        LogStore.info("BootRestoreReceiver 收到事件: " + action + " (" + trigger + ")");
 
         final PendingResult pr = goAsync();
         Thread t = new Thread(new Runnable() {

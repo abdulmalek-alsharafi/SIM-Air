@@ -391,13 +391,22 @@ public final class UpdateChecker {
     public static List<ChangelogEntry> getLocalChangelog() {
         List<ChangelogEntry> list = new ArrayList<>();
         list.add(new ChangelogEntry(
+                "2.4.6",
+                "2026-12-13",
+                "紧急修复",
+                Arrays.asList(
+                        "紧急修复小米澎湃OS 3（HyperOS 3 / Android 16）在 v2.4.5 上可能触发黑屏关机/硬重启的严重问题：彻底移除单次写入中重复叠写 3 次 overrideConfig 与强制连续调用 2 次 updateConfigForPhoneId(\"LOADED\") 的高危刷新，Android 15–17 直接采用单次 persistent=false 安全运行时覆写，避免冲击 com.android.phone 与基带重载保护。",
+                        "彻底封死 SIM_STATE_CHANGED 自动恢复无限死循环风暴：废除 2.5 秒短冷却，改为写入完成后持久化计时 30 秒冷却，手动应用/还原同步增加 45 秒防反噬冷却，移除重复触发的 SIM READY 广播监听，并新增「本轮开机单卡槽熔断保护 + 次数上限」——若系统未回读到目标值立即熔断停写。",
+                        "精简委派态 IPC 探测：移除委派上下文下伪造系统包名探测 ICarrierConfigLoader / ISub 的多余尝试，写入后等待刷新改用零额外 IPC 轻量轮询。"
+                )
+        ));
+        list.add(new ChangelogEntry(
                 "2.4.5",
                 "2026-12-13",
-                "当前版本",
+                "已由2.4.6替代",
                 Arrays.asList(
                         "专项适配小米澎湃OS 3（HyperOS 3 / Android 16）：修复审计读取被 MIUI 隐私保护/空白通行证或 Shell 限制拦截导致全字段显示为空的问题，新增底层 SystemProperties 直读兜底与委派权限直读 SubscriptionInfo / CarrierConfig。",
-                        "新增 Layer 2 CarrierConfig 写入后主动回读核验：若澎湃OS 3 等高版本 ROM 静默丢弃 persistent=true 持久化覆写，自动立即降级补发 persistent=false 运行时覆写 + 直连 ICarrierConfigLoader Binder 并强制触发 updateConfigForPhoneId 刷新。",
-                        "修复自动恢复在 SIM 未完成加载时抢跑空写并触发 10 秒冷却吞掉真正 SIM_STATE_CHANGED (LOADED) 广播的缺陷，同时修复未就绪 SIM 误计 3/6 分并在日志中新增 ovIso / SIM 状态诊断字段。"
+                        "新增 SIM 未就绪保护与未就绪 SIM 0/6 计分修正，并在日志中新增 ovIso / SIM 状态诊断字段。"
                 )
         ));
         list.add(new ChangelogEntry(
