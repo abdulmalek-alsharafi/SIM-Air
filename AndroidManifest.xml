@@ -1,14 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.github.nrfr.pro"
-    android:versionCode="24"
-    android:versionName="2.2.0">
+    android:versionCode="25"
+    android:versionName="2.3.0">
 
     <uses-sdk
         android:minSdkVersion="26"
         android:targetSdkVersion="35" />
 
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="moe.shizuku.manager" />
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -32,12 +39,28 @@
         </activity>
 
         <provider
-            android:name="rikka.shizuku.ShizukuProvider"
+            android:name="com.github.nrfr.pro.core.NrfrShizukuProvider"
             android:authorities="com.github.nrfr.pro.shizuku"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <receiver
+            android:name="com.github.nrfr.pro.core.BootRestoreReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.SIM_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name="com.github.nrfr.pro.core.AutoRestoreJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <meta-data
             android:name="moe.shizuku.client.V3_SUPPORT"

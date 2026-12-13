@@ -41,7 +41,8 @@ public final class AppleIcons {
         ERR_CIRCLE,
         SIM_CHIP,
         REPO_LINK,
-        DOUYIN_NOTE
+        DOUYIN_NOTE,
+        BOLT
     }
 
     private AppleIcons() {}
@@ -319,6 +320,18 @@ public final class AppleIcons {
                     flag.moveTo(13.2f * u, 4.4f * u);
                     flag.cubicTo(14.0f * u, 7.2f * u, 16.0f * u, 8.6f * u, 18.6f * u, 8.8f * u);
                     c.drawPath(flag, strokePaint);
+                    break;
+
+                case BOLT:
+                    // Apple SF Symbols 闪电自动恢复图标
+                    path.moveTo(13.4f * u, 3.2f * u);
+                    path.lineTo(6.2f * u, 13.0f * u);
+                    path.lineTo(11.6f * u, 13.0f * u);
+                    path.lineTo(10.6f * u, 20.8f * u);
+                    path.lineTo(17.8f * u, 11.0f * u);
+                    path.lineTo(12.4f * u, 11.0f * u);
+                    path.close();
+                    c.drawPath(path, strokePaint);
                     break;
             }
 

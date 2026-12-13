@@ -4,7 +4,7 @@
 > 同时向下兼容至 Android 8.0（API 26），内置 **Apple HIG 液态玻璃质感 × 全品牌 Android 系统自动识别适配 UI**
 
 [![Android](https://img.shields.io/badge/Android-8.0%20~%2017%20(API%2026--37%2B)-34C759?style=flat-square&logo=android&logoColor=white)](https://github.com/ken-0819/NRFR-Pro/releases)
-[![Release](https://img.shields.io/badge/Release-v2.2.0-007AFF?style=flat-square)](https://github.com/ken-0819/NRFR-Pro/releases/tag/v2.2.0)
+[![Release](https://img.shields.io/badge/Release-v2.3.0-007AFF?style=flat-square)](https://github.com/ken-0819/NRFR-Pro/releases/tag/v2.3.0)
 [![No Root](https://img.shields.io/badge/Shizuku-免%20Root%20免重启-5856D6?style=flat-square)](https://github.com/RikkaApps/Shizuku)
 [![Original](https://img.shields.io/badge/Original-Ackites%2FNrfr-1D1D1F?style=flat-square&logo=github)](https://github.com/Ackites/Nrfr)
 
@@ -27,7 +27,7 @@
 | :--- | :---: | :--- |
 | `startInstrumentation` 触发应用被杀进程/闪退 | Android 12–17 | 采用 `INSTR_FLAG_NO_RESTART (0x8)` 免重启提权通道，借 Shell 权限身份执行，**点应用不杀进程、不闪退**，并在被系统拒绝时自动回退兼容模式 |
 | 仅改 3 项字段仍被第三方 App 读出 `460xx` / 国内 CarrierId | Android 11–17 | 升级 **四层协同无痕掩埋**：同步覆写 SIM `MCC/MNC` & `CarrierId` + 14 项 `CarrierConfig`（ISO / PLMN / OPL / PNN / SPDI / EHPLMN / 防漫游）+ `UiccPort` 品牌 + `Subscription` 卡槽名 |
-| `CarrierConfigManager.overrideConfig` 签名变更及 `persistent=true` 受限 | Android 14–17 | 多版本反射签名自适配 + 自动降级非持久化覆写 + 内置完整原始参数备份与一键无损还原 |
+| `CarrierConfigManager.overrideConfig` 签名变更及 `persistent=true` 受限 | Android 14–17 | 多版本反射签名自适配 + 自动降级非持久化覆写 + **三通道重启自动无感恢复引擎**（Shizuku 唤醒直连 / 开机广播与 Wi-Fi JobScheduler 补检 / 打开即自愈）+ 原始参数自愈备份 |
 | 强制 Edge-to-Edge 全面屏、挖孔屏、手势小白条遮挡 | Android 15–17 | 全版本 `WindowInsets` 安全区引擎（API 30+ `systemBars \| displayCutout`，API 28–29 兼容兜底），杜绝顶栏/底栏遮挡 |
 | 隐藏 API 限制 (`HiddenApiBypass`) 与高版本 `SubscriptionManager` 变动 | Android 14–17 | 结合 `HiddenApiBypass` 与 Shizuku Binder 封装，兼容 `SubscriptionManager.getSubscriptionId(slot)`（API 34+）与 `TelephonyFrameworkInitializer` |
 | 分区存储导致外部目录日志写入失败 | Android 11–17 | 双路日志持久化（App 专属存储 100% 稳定主路径 + `/sdcard/Download/NRFR_PRO/` 镜像 + 应用内实时彩色日志审计抽屉） |
@@ -67,7 +67,7 @@
 
 > **透明说明**：
 > - 无 Root 条件下，物理蜂窝基站实时广播的 `netIso / netOp` 由所在信号塔决定；如需连基站项也完全清零，配合开启「飞行模式 + Wi-Fi」即可。
-> - Android 14+ 系统对非系统应用限制持久化覆写，手机重启后重新打开应用一键点击应用即可恢复。
+> - Android 14–17 `user` 系统在底层 `CarrierConfigLoader` 中硬性拦截非系统应用传入 `persistent=true`，且 MCC/MNC 深度层仅驻留内存，因此重启后系统必然清零临时覆写。**v2.3.0 起内置「重启自动恢复引擎」**：应用一次即自动加入守护，重启后只要 Shizuku 就绪（无论无线调试自启还是手动点启动），无需打开 NRFR PRO 即可在后台一次批处理自动恢复单/双卡全部配置。
 
 ---
 
@@ -79,7 +79,7 @@
 bash build.sh
 ```
 
-编译产物输出至 `dist/NRFR-PRO-2.2.0.apk`（首次运行自动在本地生成 `scripts/nrfr-v2.jks`，该密钥文件已被 `.gitignore` 严格忽略，不会提交到仓库）。
+编译产物输出至 `dist/NRFR-PRO-2.3.0.apk`（首次运行自动在本地生成 `scripts/nrfr-v2.jks`，该密钥文件已被 `.gitignore` 严格忽略，不会提交到仓库）。
 
 ---
 

@@ -2,10 +2,19 @@ package com.github.nrfr.pro.core;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.UserManager;
 import com.github.nrfr.pro.model.SimAuditInfo;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
- * 持久化保存每张 SIM 卡首次掩埋前的真实原始信息（用于 100% 无损还原），以及用户偏好设置。
+ * 持久化保存：
+ * 1) 每张 SIM 卡首次掩埋前的真实原始信息（用于 100% 无损还原，并自动修复旧版被伪装态污染的备份）；
+ * 2) 每张 SIM 卡当前已启用的掩埋目标配置（供重启 / Shizuku 重连自动静默恢复）；
+ * 3) 用户偏好设置（深度模式、重启自动恢复开关、UI 风格模式）。
  */
 public final class OriginBackupStore {
     private static final String PREF = "nrfr_pro_stealth_store";
@@ -22,49 +31,119 @@ public final class OriginBackupStore {
         }
     }
 
+    public static final class ActiveProfile {
+        public final int subId;
+        public final int slotIndex;
+        public final String iso;        // uppercase e.g. "JP"
+        public final String carrier;    // e.g. "NTT docomo"
+        public final String shortName;  // e.g. "docomo"
+        public final String mccMnc;     // e.g. "44010"
+        public final boolean deepMode;
+
+        public ActiveProfile(int subId, int slotIndex, String iso, String carrier, String shortName, String mccMnc, boolean deepMode) {
+            this.subId = subId;
+            this.slotIndex = slotIndex;
+            this.iso = iso == null ? "" : iso.trim().toUpperCase(Locale.ROOT);
+            this.carrier = carrier == null ? "" : carrier.trim();
+            this.shortName = (shortName == null || shortName.trim().isEmpty()) ? this.carrier : shortName.trim();
+            this.mccMnc = mccMnc == null ? "" : mccMnc.trim();
+            this.deepMode = deepMode;
+        }
+
+        public boolean isValid() {
+            return subId > 0 && iso.length() == 2;
+        }
+
+        public String shortLabel() {
+            int slotNum = slotIndex >= 0 ? (slotIndex + 1) : 1;
+            return "SIM" + slotNum + "(" + iso + ")";
+        }
+
+        public String fullLabel() {
+            int slotNum = slotIndex >= 0 ? (slotIndex + 1) : 1;
+            return "SIM" + slotNum + " " + iso + (carrier.isEmpty() ? "" : (" · " + carrier));
+        }
+    }
+
     private OriginBackupStore() {}
+
+    public static boolean isStorageUnlocked(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            UserManager um = (UserManager) ctx.getSystemService(Context.USER_SERVICE);
+            return um == null || um.isUserUnlocked();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
 
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
     }
 
     /**
-     * 仅在该 subId 尚未备份、且当前未处于深度 MCC/MNC 覆写态时记录原始值。
+     * 仅在该 subId 未处于伪装覆盖态时记录真实原始值；
+     * 若旧版本曾在伪装态下误将伪装 MCC/MNC 当成原始值保存，则在检测到真实回退态（如重启后）时自动修正。
      */
     public static void backupIfAbsent(Context ctx, SimAuditInfo info) {
-        if (ctx == null || info == null || info.subId <= 0) return;
+        if (ctx == null || info == null || info.subId <= 0 || !isStorageUnlocked(ctx)) return;
+        if (info.hasOverride()) {
+            // 当前已有 CarrierConfig 覆写，不写入原始快照以免污染
+            return;
+        }
+
         SharedPreferences sp = prefs(ctx);
         String keyOp = "orig_op_" + info.subId;
         String keyName = "orig_name_" + info.subId;
         String keyDisp = "orig_disp_" + info.subId;
+        String lastMcc = sp.getString("last_mccmnc_" + info.subId, "");
+        String lastCar = sp.getString("last_carrier_" + info.subId, "");
+
+        String curOrigOp = sp.getString(keyOp, "");
+        String curOrigName = sp.getString(keyName, "");
+        boolean opPolluted = !curOrigOp.isEmpty() && !lastMcc.isEmpty()
+                && curOrigOp.equals(lastMcc)
+                && !info.simOperator.isEmpty()
+                && !info.simOperator.equals(lastMcc);
+        boolean namePolluted = !curOrigName.isEmpty() && !lastCar.isEmpty()
+                && curOrigName.equalsIgnoreCase(lastCar)
+                && !info.simOperatorName.isEmpty()
+                && !info.simOperatorName.equalsIgnoreCase(lastCar);
+
         SharedPreferences.Editor ed = sp.edit();
         boolean changed = false;
 
-        if (!sp.contains(keyOp) && info.simOperator != null && info.simOperator.length() >= 5) {
-            ed.putString(keyOp, info.simOperator);
-            changed = true;
+        if ((!sp.contains(keyOp) || opPolluted) && info.simOperator != null && info.simOperator.length() >= 5) {
+            if (lastMcc.isEmpty() || !info.simOperator.equals(lastMcc) || !sp.contains(keyOp)) {
+                ed.putString(keyOp, info.simOperator);
+                changed = true;
+            }
         }
-        if (!sp.contains(keyName) && !info.hasOverride()) {
+        if (!sp.contains(keyName) || namePolluted) {
             String bestName = !info.simOperatorName.isEmpty() ? info.simOperatorName : info.networkOperatorName;
-            if (!bestName.isEmpty()) {
+            if (!bestName.isEmpty() && (lastCar.isEmpty() || !bestName.equalsIgnoreCase(lastCar) || !sp.contains(keyName))) {
                 ed.putString(keyName, bestName);
                 changed = true;
             }
         }
         if (!sp.contains(keyDisp) && !info.subDisplayName.isEmpty()) {
-            ed.putString(keyDisp, info.subDisplayName);
-            changed = true;
+            if (lastCar.isEmpty() || !info.subDisplayName.equalsIgnoreCase(lastCar)) {
+                ed.putString(keyDisp, info.subDisplayName);
+                changed = true;
+            }
         }
         if (changed) {
             ed.apply();
-            LogStore.info("已备份 SIM 原始参数 sub=" + info.subId
-                    + " op=" + sp.getString(keyOp, info.simOperator)
-                    + " disp=" + sp.getString(keyDisp, info.subDisplayName));
+            LogStore.info((opPolluted || namePolluted ? "已自动修正 SIM 原始参数 sub=" : "已备份 SIM 原始参数 sub=")
+                    + info.subId
+                    + " op=" + info.simOperator
+                    + " name=" + info.simOperatorName
+                    + " disp=" + info.subDisplayName);
         }
     }
 
     public static OriginSnapshot getBackup(Context ctx, int subId) {
-        if (ctx == null || subId <= 0) return new OriginSnapshot("", "", "");
+        if (ctx == null || subId <= 0 || !isStorageUnlocked(ctx)) return new OriginSnapshot("", "", "");
         SharedPreferences sp = prefs(ctx);
         return new OriginSnapshot(
                 sp.getString("orig_op_" + subId, ""),
@@ -74,14 +153,28 @@ public final class OriginBackupStore {
     }
 
     public static boolean isDeepStealthEnabled(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return true;
         return prefs(ctx).getBoolean("deep_stealth_mode", true);
     }
 
     public static void setDeepStealthEnabled(Context ctx, boolean enabled) {
+        if (!isStorageUnlocked(ctx)) return;
         prefs(ctx).edit().putBoolean("deep_stealth_mode", enabled).apply();
     }
 
+    /** 重启 / Shizuku 就绪自动恢复总开关（默认开启） */
+    public static boolean isAutoRestoreEnabled(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return true;
+        return prefs(ctx).getBoolean("auto_restore_enabled", true);
+    }
+
+    public static void setAutoRestoreEnabled(Context ctx, boolean enabled) {
+        if (!isStorageUnlocked(ctx)) return;
+        prefs(ctx).edit().putBoolean("auto_restore_enabled", enabled).apply();
+    }
+
     public static void saveLastChoice(Context ctx, int subId, String iso, String carrier, String shortName, String mccMnc) {
+        if (!isStorageUnlocked(ctx) || subId <= 0) return;
         prefs(ctx).edit()
                 .putString("last_iso_" + subId, iso == null ? "" : iso)
                 .putString("last_carrier_" + subId, carrier == null ? "" : carrier)
@@ -90,28 +183,177 @@ public final class OriginBackupStore {
                 .apply();
     }
 
+    /** 保存某张 SIM 卡的已激活掩埋档案（供重启后自动恢复） */
+    public static void saveActiveProfile(
+            Context ctx, int subId, int slotIndex,
+            String iso, String carrier, String shortName, String mccMnc, boolean deepMode
+    ) {
+        if (!isStorageUnlocked(ctx) || subId <= 0) return;
+        SharedPreferences sp = prefs(ctx);
+        Set<String> ids = readSubIdSet(sp);
+        ids.add(String.valueOf(subId));
+        String upperIso = iso == null ? "" : iso.trim().toUpperCase(Locale.ROOT);
+        sp.edit()
+                .putBoolean("active_enabled_" + subId, true)
+                .putInt("active_slot_" + subId, slotIndex)
+                .putString("active_iso_" + subId, upperIso)
+                .putString("active_carrier_" + subId, carrier == null ? "" : carrier.trim())
+                .putString("active_short_" + subId, shortName == null ? "" : shortName.trim())
+                .putString("active_mccmnc_" + subId, mccMnc == null ? "" : mccMnc.trim())
+                .putBoolean("active_deep_" + subId, deepMode)
+                .putString("active_sub_ids", joinSet(ids))
+                .apply();
+    }
+
+    /** 清除某张 SIM 卡的自动恢复档案（用户主动点击还原时调用） */
+    public static void clearActiveProfile(Context ctx, int subId) {
+        if (!isStorageUnlocked(ctx) || subId <= 0) return;
+        SharedPreferences sp = prefs(ctx);
+        Set<String> ids = readSubIdSet(sp);
+        ids.remove(String.valueOf(subId));
+        sp.edit()
+                .putBoolean("active_enabled_" + subId, false)
+                .putString("active_sub_ids", joinSet(ids))
+                .apply();
+    }
+
+    /** 查询指定 subId 当前是否处于自动恢复守护中；兼容从 v2.2.0 升级（自动迁移最近应用过的选择） */
+    public static ActiveProfile getActiveProfile(Context ctx, int subId) {
+        if (!isStorageUnlocked(ctx) || subId <= 0) return null;
+        SharedPreferences sp = prefs(ctx);
+        if (sp.getBoolean("active_enabled_" + subId, false)) {
+            ActiveProfile p = new ActiveProfile(
+                    subId,
+                    sp.getInt("active_slot_" + subId, 0),
+                    sp.getString("active_iso_" + subId, ""),
+                    sp.getString("active_carrier_" + subId, ""),
+                    sp.getString("active_short_" + subId, ""),
+                    sp.getString("active_mccmnc_" + subId, ""),
+                    sp.getBoolean("active_deep_" + subId, isDeepStealthEnabled(ctx))
+            );
+            return p.isValid() ? p : null;
+        }
+        return null;
+    }
+
+    /**
+     * 兼容从 v2.2.0 升级的用户：若 v2.2.0 存过 last_iso_<subId> 但还没有 active_enabled_<subId> 记录，
+     * 则一次性平滑迁移为已守护档案（前提是未主动清空过）。
+     */
+    public static void migrateLegacyChoicesIfNeeded(Context ctx, List<SimAuditInfo> sims) {
+        if (!isStorageUnlocked(ctx) || sims == null || sims.isEmpty()) return;
+        SharedPreferences sp = prefs(ctx);
+        if (sp.getBoolean("v23_migrated_profiles", false)) return;
+        boolean deep = isDeepStealthEnabled(ctx);
+        for (SimAuditInfo s : sims) {
+            if (s == null || s.subId <= 0) continue;
+            if (sp.contains("active_enabled_" + s.subId)) continue;
+            String lastIso = sp.getString("last_iso_" + s.subId, "");
+            if (lastIso != null && lastIso.trim().length() == 2) {
+                saveActiveProfile(
+                        ctx,
+                        s.subId,
+                        s.slotIndex,
+                        lastIso,
+                        sp.getString("last_carrier_" + s.subId, ""),
+                        sp.getString("last_short_" + s.subId, ""),
+                        sp.getString("last_mccmnc_" + s.subId, ""),
+                        deep
+                );
+                LogStore.info("已自动迁移旧版掩埋配置至重启守护: SIM" + s.getSlotNumber() + " -> " + lastIso);
+            }
+        }
+        sp.edit().putBoolean("v23_migrated_profiles", true).apply();
+    }
+
+    public static List<ActiveProfile> getAllActiveProfiles(Context ctx) {
+        List<ActiveProfile> list = new ArrayList<>();
+        if (!isStorageUnlocked(ctx)) return list;
+        SharedPreferences sp = prefs(ctx);
+        Set<String> ids = readSubIdSet(sp);
+        for (String idStr : ids) {
+            try {
+                int subId = Integer.parseInt(idStr);
+                ActiveProfile p = getActiveProfile(ctx, subId);
+                if (p != null) {
+                    list.add(p);
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+        return list;
+    }
+
+    public static boolean hasAnyActiveProfile(Context ctx) {
+        return !getAllActiveProfiles(ctx).isEmpty();
+    }
+
+    public static long getLastAutoRestoreTime(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return 0L;
+        return prefs(ctx).getLong("last_auto_restore_ms", 0L);
+    }
+
+    public static String getLastAutoRestoreSummary(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return "";
+        return prefs(ctx).getString("last_auto_restore_summary", "");
+    }
+
+    public static void recordAutoRestoreResult(Context ctx, String summary) {
+        if (!isStorageUnlocked(ctx)) return;
+        prefs(ctx).edit()
+                .putLong("last_auto_restore_ms", System.currentTimeMillis())
+                .putString("last_auto_restore_summary", summary == null ? "" : summary)
+                .apply();
+    }
+
     public static String getLastIso(Context ctx, int subId) {
+        if (!isStorageUnlocked(ctx)) return "";
         return prefs(ctx).getString("last_iso_" + subId, "");
     }
 
     public static String getLastCarrier(Context ctx, int subId) {
+        if (!isStorageUnlocked(ctx)) return "";
         return prefs(ctx).getString("last_carrier_" + subId, "");
     }
 
     public static String getLastShort(Context ctx, int subId) {
+        if (!isStorageUnlocked(ctx)) return "";
         return prefs(ctx).getString("last_short_" + subId, "");
     }
 
     public static String getLastMccMnc(Context ctx, int subId) {
+        if (!isStorageUnlocked(ctx)) return "";
         return prefs(ctx).getString("last_mccmnc_" + subId, "");
     }
 
     /** UI 风格模式：AUTO（默认自动按系统名称适配）或具体风格枚举名 */
     public static String getUiStyleMode(Context ctx) {
+        if (!isStorageUnlocked(ctx)) return "AUTO";
         return prefs(ctx).getString("ui_style_mode", "AUTO");
     }
 
     public static void setUiStyleMode(Context ctx, String modeName) {
+        if (!isStorageUnlocked(ctx)) return;
         prefs(ctx).edit().putString("ui_style_mode", modeName == null ? "AUTO" : modeName).apply();
+    }
+
+    private static Set<String> readSubIdSet(SharedPreferences sp) {
+        Set<String> out = new LinkedHashSet<>();
+        String raw = sp.getString("active_sub_ids", "");
+        if (raw != null && !raw.isEmpty()) {
+            for (String part : raw.split(",")) {
+                String t = part.trim();
+                if (!t.isEmpty()) out.add(t);
+            }
+        }
+        return out;
+    }
+
+    private static String joinSet(Set<String> set) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : set) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(s);
+        }
+        return sb.toString();
     }
 }

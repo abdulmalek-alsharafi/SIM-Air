@@ -1,26 +1,47 @@
-#!/data/user/0/com.agy/files/usr/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
-export PREFIX="/data/user/0/com.agy/files/usr"
-export PATH="$PREFIX/bin:$PATH"
-export HOME="/data/user/0/com.agy/files"
+PROJ="$(cd "$(dirname "$0")" && pwd)"
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+export PATH="/root/android-sdk:/usr/local/bin:$PATH"
+AAPT2="${AAPT2:-$( [ -x /root/android-sdk/aapt2 ] && echo /root/android-sdk/aapt2 || command -v aapt2 )}"
+ANDROID_JAR="${ANDROID_JAR:-/root/android-sdk/platforms/android-35/android.jar}"
+if [ ! -f "$ANDROID_JAR" ]; then
+  ANDROID_JAR="$(find /root /opt /usr -name 'android.jar' 2>/dev/null | head -n 1 || true)"
+fi
+if [ ! -f "$ANDROID_JAR" ]; then
+  echo "ERROR: android.jar not found" >&2
+  exit 1
+fi
 
-PROJ="/storage/emulated/0/ken/Ai/antigravity/NRFR"
-ANDROID_JAR="$PREFIX/opt/android-sdk/platforms/android-35/android.jar"
-WORK="$PREFIX/tmp/nrfr-build"
+WORK="/tmp/nrfr-build"
 KEYSTORE="$PROJ/scripts/nrfr-v2.jks"
-OUT_APK="$PROJ/dist/NRFR-PRO-2.2.0.apk"
+VER_NAME="$(python3 -c "import re, pathlib; s=pathlib.Path('$PROJ/AndroidManifest.xml').read_text(); print(re.search(r'versionName=\"([^\"]+)\"', s).group(1))")"
+OUT_APK="$PROJ/dist/NRFR-PRO-${VER_NAME}.apk"
 
 rm -rf "$WORK"
-mkdir -p "$WORK/res_clean" "$WORK/compiled_res" "$WORK/gen" "$WORK/stub_classes" "$WORK/classes" "$WORK/dex" "$PROJ/dist" "$PROJ/scripts"
+mkdir -p "$WORK/res_clean" "$WORK/compiled_res" "$WORK/gen" "$WORK/src_work" "$WORK/stubs_work" "$WORK/stub_classes" "$WORK/classes" "$WORK/dex" "$PROJ/dist" "$PROJ/scripts"
 
-# 1. Clean resources
+# Copy sources & stubs to pure-ASCII /tmp build dir (FUSE-safe & locale-safe)
+cp -r "$PROJ/src/"* "$WORK/src_work/"
+cp -r "$PROJ/stubs/"* "$WORK/stubs_work/"
+
+# 1. Clean resources in /tmp (restore .nomedia image suffixes only inside temporary build workspace)
 cp -r "$PROJ/res/"* "$WORK/res_clean/"
 rm -f "$WORK/res_clean/values/public.xml"
+find "$WORK/res_clean" -type f -name '*.nomedia' | while IFS= read -r f; do
+  base="$(basename "$f")"
+  if [ "$base" = ".nomedia" ]; then
+    rm -f "$f"
+  else
+    mv "$f" "${f%.nomedia}"
+  fi
+done
 
 # 2. Compile & link resources via aapt2
-aapt2 compile --dir "$WORK/res_clean" -o "$WORK/compiled_res/res.zip"
-aapt2 link \
+"$AAPT2" compile --dir "$WORK/res_clean" -o "$WORK/compiled_res/res.zip"
+"$AAPT2" link \
   -I "$ANDROID_JAR" \
   --manifest "$PROJ/AndroidManifest.xml" \
   --java "$WORK/gen" \
@@ -31,14 +52,14 @@ aapt2 link \
   "$WORK/compiled_res/res.zip"
 
 # 3. Compile hidden-API compile-time stubs ONLY (excluded from DEX)
-find "$PROJ/stubs" -name "*.java" > "$WORK/stubs.list"
+find "$WORK/stubs_work" -name "*.java" > "$WORK/stubs.list"
 javac -source 11 -target 11 -encoding UTF-8 \
   -cp "$ANDROID_JAR" \
   -d "$WORK/stub_classes" \
   @"$WORK/stubs.list"
 
 # 4. Compile app + Shizuku + HiddenApiBypass Java sources
-find "$PROJ/src" -name "*.java" ! -name "R.java" > "$WORK/sources.list"
+find "$WORK/src_work" -name "*.java" ! -name "R.java" > "$WORK/sources.list"
 find "$WORK/gen" -name "*.java" >> "$WORK/sources.list"
 
 javac -source 11 -target 11 -encoding UTF-8 \
@@ -112,3 +133,5 @@ apksigner sign \
 apksigner verify --verbose "$WORK/signed.apk"
 cp "$WORK/signed.apk" "$OUT_APK"
 ls -lh "$OUT_APK"
+sha256sum "$OUT_APK"
+md5sum "$OUT_APK"

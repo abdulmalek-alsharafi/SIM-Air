@@ -2,6 +2,7 @@ package com.github.nrfr.pro.ui;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -11,6 +12,8 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -25,9 +28,14 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.github.nrfr.pro.core.AppMeta;
+import com.github.nrfr.pro.core.AutoRestoreManager;
 import com.github.nrfr.pro.core.DeviceEnvDetector;
 import com.github.nrfr.pro.core.LogStore;
+import com.github.nrfr.pro.core.OriginBackupStore;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Apple HIG 风格运行日志抽屉、精致居中诊断卡片与 iOS 风格二次确认弹窗。
@@ -523,7 +531,8 @@ public final class LogSheet {
                 + "核心亮点：\n"
                 + "1. Apple HIG 旗舰重塑：渐变雾化顶栏、同心全圆润可拖动 SIM 滑块、自绘矢量图标、iOS 弹簧开关与悬浮液态玻璃底栏。\n"
                 + "2. 全版本与全系统自适应：兼容 Android 8–17（API 26–37+），自动识别 OriginOS / HyperOS / ColorOS / One UI / HarmonyOS / MagicOS / OxygenOS / Flyme / Pixel 并匹配专属视觉。\n"
-                + "3. 零闪退四层无痕掩埋：免重启提权通道 + 全维度 8 项 SIM 审计。\n\n"
+                + "3. 零闪退四层无痕掩埋：免重启提权通道 + 全维度 8 项 SIM 审计。\n"
+                + "4. 重启自动恢复引擎：监听 Shizuku 就绪、开机广播与 Wi-Fi 补检，解决 Android 14–17 重启清空痛点。\n\n"
                 + "致敬原开源项目：Ackites/Nrfr (com.github.nrfr)";
 
         final Dialog dialog = new Dialog(context, android.R.style.Theme_Translucent_NoTitleBar);
@@ -630,6 +639,166 @@ public final class LogSheet {
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             UiKit.applyWindowBlurIfSupported(w, context, 20);
+        }
+        dialog.show();
+
+        scrim.animate().alpha(1f).setDuration(180).start();
+        card.setScaleX(0.92f);
+        card.setScaleY(0.92f);
+        card.setAlpha(0f);
+        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(240)
+                .setInterpolator(new PathInterpolator(0.22f, 1.06f, 0.36f, 1f)).start();
+    }
+
+    public static void showAutoRestoreGuideDialog(
+            final Activity activity,
+            final Runnable onRequestNotifPerm,
+            final Runnable onTriggerNow
+    ) {
+        final UiKit.Palette pal = UiKit.palette(activity);
+        List<OriginBackupStore.ActiveProfile> profiles = OriginBackupStore.getAllActiveProfiles(activity);
+        StringBuilder guardedSb = new StringBuilder();
+        if (profiles.isEmpty()) {
+            guardedSb.append("暂无（点击底部「立即应用掩埋」后自动加入守护）");
+        } else {
+            for (OriginBackupStore.ActiveProfile p : profiles) {
+                if (guardedSb.length() > 0) guardedSb.append("  ·  ");
+                guardedSb.append(p.fullLabel());
+            }
+        }
+        long lastTs = OriginBackupStore.getLastAutoRestoreTime(activity);
+        String lastStr = lastTs > 0
+                ? new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date(lastTs))
+                + " (" + OriginBackupStore.getLastAutoRestoreSummary(activity) + ")"
+                : "尚未触发过自动恢复";
+        boolean notifOk = AutoRestoreManager.hasNotificationPermission(activity);
+
+        String body = "为什么 Android 14–17 重启后会失效？\n"
+                + "· Android 14–17（尤其 API 36/37）在系统底层 TeleService 中强制拦截非系统应用写入持久化 CarrierConfig（persistent=true），且 MCC/MNC 深度层本身仅存内存；因此手机一重启，系统必然重置为原卡。\n\n"
+                + "v2.3.0 三通道自动无感恢复机制：\n"
+                + "1. Shizuku 唤醒直连：只要 Shizuku 启动（无线调试自动启动 / Root 自启 / 手动点启动），无需打开 NRFR PRO，后台即刻批量恢复全部已守护卡槽。\n"
+                + "2. 开机与 Wi-Fi 补检：开机广播 + JobScheduler 在连上 Wi-Fi 时自动补检一次，零常驻后台耗电。\n"
+                + "3. 打开即自愈：打开 NRFR PRO 检测到配置漂移且 Shizuku 就绪时自动一键补齐。\n\n"
+                + "当前已守护卡槽：\n" + guardedSb + "\n\n"
+                + "最近自动恢复：" + lastStr + "\n"
+                + "通知提醒权限：" + (notifOk ? "已开启" : "未开启（建议授权以接收重启待恢复提醒）") + "\n\n"
+                + "提示：在 OriginOS / HyperOS / ColorOS 等国产系统上，建议点下方「自启与电量」为 NRFR PRO 开启「允许自启动」与「无限制后台耗电」；免 Root 用户搭配支持开机无线调试自启的 Shizuku 即可做到全程零操作。";
+
+        final Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        FrameLayout root = new FrameLayout(activity);
+        final View scrim = new View(activity);
+        scrim.setBackgroundColor(pal.dark ? 0x99000000 : 0x56000000);
+        scrim.setAlpha(0f);
+        root.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(UiKit.roundRect(activity, pal.surface, 26,
+                pal.dark ? 0x26FFFFFF : 0x10000000, 0.65f));
+        card.setPadding(UiKit.dp(activity, 22), UiKit.dp(activity, 20), UiKit.dp(activity, 22), UiKit.dp(activity, 18));
+        UiKit.applySoftElevation(card, activity, pal, 24f);
+
+        TextView titleTv = new TextView(activity);
+        titleTv.setText("重启自动恢复引擎");
+        titleTv.setTextSize(19f);
+        titleTv.setTypeface(UiKit.boldTypeface(700));
+        titleTv.setTextColor(pal.textPrimary);
+        card.addView(titleTv);
+
+        ScrollView sv = new ScrollView(activity);
+        sv.setVerticalScrollBarEnabled(false);
+        int maxBodyH = (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.44f);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, maxBodyH);
+        svLp.topMargin = UiKit.dp(activity, 12);
+        svLp.bottomMargin = UiKit.dp(activity, 14);
+
+        TextView bodyTv = new TextView(activity);
+        bodyTv.setText(body);
+        bodyTv.setTextSize(13f);
+        bodyTv.setLineSpacing(UiKit.dp(activity, 3.5f), 1f);
+        bodyTv.setTextColor(pal.textSecondary);
+        sv.addView(bodyTv);
+        card.addView(sv, svLp);
+
+        // 第一排快捷操作：自启设置 + 通知授权
+        LinearLayout quickRow = new LinearLayout(activity);
+        quickRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qrLp.bottomMargin = UiKit.dp(activity, 8);
+
+        TextView appSettingsBtn = makePill(activity, pal, "自启与电量设置", pal.textPrimary, pal.surfaceAlt);
+        appSettingsBtn.setGravity(Gravity.CENTER);
+        appSettingsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    Intent it = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + activity.getPackageName()));
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(it);
+                } catch (Throwable ignored) {}
+            }
+        });
+        LinearLayout.LayoutParams asLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        asLp.rightMargin = UiKit.dp(activity, 8);
+        quickRow.addView(appSettingsBtn, asLp);
+
+        if (!notifOk && Build.VERSION.SDK_INT >= 33 && onRequestNotifPerm != null) {
+            TextView notifBtn = makePill(activity, pal, "允许通知提醒", pal.accentText, pal.accentSoft);
+            notifBtn.setGravity(Gravity.CENTER);
+            notifBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    onRequestNotifPerm.run();
+                }
+            });
+            quickRow.addView(notifBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        } else if (onTriggerNow != null) {
+            TextView nowBtn = makePill(activity, pal, "立即检测恢复", pal.accentText, pal.accentSoft);
+            nowBtn.setGravity(Gravity.CENTER);
+            nowBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    onTriggerNow.run();
+                }
+            });
+            quickRow.addView(nowBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        card.addView(quickRow, qrLp);
+
+        LinearLayout btnRow = new LinearLayout(activity);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END);
+
+        TextView okBtn = makePill(activity, pal, "知道了", 0xFFFFFFFF, pal.accent);
+        okBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dialog.dismiss(); }
+        });
+        btnRow.addView(okBtn);
+        card.addView(btnRow);
+
+        int maxW = Math.min(UiKit.dp(activity, 392),
+                activity.getResources().getDisplayMetrics().widthPixels - UiKit.dp(activity, 32));
+        root.addView(card, new FrameLayout.LayoutParams(maxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        scrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dialog.dismiss(); }
+        });
+
+        dialog.setContentView(root);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            UiKit.applyWindowBlurIfSupported(w, activity, 20);
         }
         dialog.show();
 

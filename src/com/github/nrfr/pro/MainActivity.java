@@ -35,6 +35,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import com.github.nrfr.pro.core.AppMeta;
+import com.github.nrfr.pro.core.AutoRestoreManager;
 import com.github.nrfr.pro.core.DeviceEnvDetector;
 import com.github.nrfr.pro.core.LogStore;
 import com.github.nrfr.pro.core.OriginBackupStore;
@@ -78,6 +79,8 @@ public final class MainActivity extends Activity {
     private String draftShortName = "docomo";
     private String draftMccMnc = "44010";
     private boolean deepStealthMode = true;
+    private boolean autoRestoreEnabled = true;
+    private boolean autoRestoreAttempted = false;
     private boolean advancedExpanded = false;
     private boolean syncingInputs = false;
 
@@ -123,6 +126,8 @@ public final class MainActivity extends Activity {
     private TextView carrierSubTv;
     private TextView carrierTrailingTv;
     private UiKit.AppleSwitchView deepModeSwitch;
+    private UiKit.AppleSwitchView autoRestoreSwitch;
+    private TextView autoRestoreSubTv;
     private TextView deepModeDescTv;
     private ImageView advChevronIv;
     private LinearLayout advPanel;
@@ -141,6 +146,7 @@ public final class MainActivity extends Activity {
         @Override
         public void onBinderReceived() {
             LogStore.info("Shizuku Binder 已连接");
+            autoRestoreAttempted = false;
             refreshAllState();
         }
     };
@@ -160,8 +166,38 @@ public final class MainActivity extends Activity {
             LogStore.info("Shizuku 授权结果: " + (ok ? "已同意" : "已拒绝"));
             if (!ok) {
                 showBanner(false, false, "需要 Shizuku 权限", "请允许 " + AppMeta.APP_NAME + " 使用 Shizuku 以覆写 SIM 配置", null);
+            } else {
+                autoRestoreAttempted = false;
             }
             refreshAllState();
+        }
+    };
+
+    private final AutoRestoreManager.AutoRestoreListener autoRestoreListener = new AutoRestoreManager.AutoRestoreListener() {
+        @Override
+        public void onAutoRestoreCompleted(final StealthResult result, final String trigger) {
+            if (isFinishing() || isDestroyed()) return;
+            worker.execute(new Runnable() {
+                @Override
+                public void run() {
+                    final List<SimAuditInfo> refreshed = SimInspector.scanAllSims(MainActivity.this);
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            sims = refreshed;
+                            setBusy(false, "立即应用掩埋");
+                            renderSimTabs();
+                            renderRadarCard();
+                            updateAutoRestoreSub();
+                            if (result != null) {
+                                lastResult = result;
+                                showBanner(result.ok, result.partial, result.title,
+                                        result.summary + " (" + result.elapsedMs + "ms)", result);
+                            }
+                        }
+                    });
+                }
+            });
         }
     };
 
@@ -178,6 +214,7 @@ public final class MainActivity extends Activity {
         DeviceEnvDetector.DeviceProfile dev = DeviceEnvDetector.refresh(this);
         pal = UiKit.palette(this);
         deepStealthMode = OriginBackupStore.isDeepStealthEnabled(this);
+        autoRestoreEnabled = OriginBackupStore.isAutoRestoreEnabled(this);
 
         LogStore.info("设备识别: " + dev.marketModel + " | " + dev.osDisplayName
                 + " | " + dev.getAndroidLabel() + " | 视觉适配: " + pal.activeStyleName);
@@ -185,11 +222,24 @@ public final class MainActivity extends Activity {
         buildUi();
         UiKit.setupAdaptiveEdgeToEdge(getWindow(), pal);
 
+        AutoRestoreManager.addListener(autoRestoreListener);
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener);
         Shizuku.addBinderDeadListener(binderDeadListener);
         Shizuku.addRequestPermissionResultListener(permissionResultListener);
 
         refreshAllState();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 1002) {
+            boolean granted = grantResults != null && grantResults.length > 0 && grantResults[0] == 0;
+            showBanner(granted, false,
+                    granted ? "已开启重启恢复提醒通知" : "未授予通知权限",
+                    granted ? "手机重启后将及时提示恢复并回报自动恢复结果" : "不影响后台自动恢复，仅关闭状态栏提醒",
+                    null);
+        }
     }
 
     @Override
@@ -206,6 +256,7 @@ public final class MainActivity extends Activity {
         renderShizukuCard();
         renderSimTabs();
         renderRadarCard();
+        updateAutoRestoreSub();
         syncDraftViews();
         updateActionButtonsState();
         if (rootLayout != null) {
@@ -223,6 +274,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        AutoRestoreManager.removeListener(autoRestoreListener);
         Shizuku.removeBinderReceivedListener(binderReceivedListener);
         Shizuku.removeBinderDeadListener(binderDeadListener);
         Shizuku.removeRequestPermissionResultListener(permissionResultListener);
@@ -660,7 +712,12 @@ public final class MainActivity extends Activity {
                     if (Shizuku.pingBinder()) {
                         Shizuku.requestPermission(1001);
                     } else {
-                        showBanner(false, false, "未检测到 Shizuku 服务", "请先打开 Shizuku 并启动无线调试，再点右上角刷新", null);
+                        Intent shizukuIntent = AutoRestoreManager.buildShizukuLaunchIntent(MainActivity.this);
+                        if (shizukuIntent != null) {
+                            startActivity(shizukuIntent);
+                        } else {
+                            showBanner(false, false, "未检测到 Shizuku 服务", "请先打开 Shizuku 并启动无线调试，再点右上角刷新", null);
+                        }
                     }
                 } catch (Throwable t) {
                     LogStore.err("申请 Shizuku 权限失败", t);
@@ -879,6 +936,51 @@ public final class MainActivity extends Activity {
 
         card.addView(UiKit.makeHairline(this, pal, 62));
 
+        // 行 3.5：重启自动恢复引擎（Shizuku 唤醒直连 + 开机/Wi-Fi 补检 + 打开自愈）
+        LinearLayout rowAuto = makeGroupedRow(0f, 0f, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                openAutoRestoreGuide();
+            }
+        });
+        FrameLayout boltBadge = AppleIcons.squircleBadge(this, 0xFFFF9500, AppleIcons.Kind.BOLT, 0xFFFFFFFF, 34, 9);
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        btLp.rightMargin = dp(13);
+        rowAuto.addView(boltBadge, btLp);
+
+        LinearLayout autoTexts = makeRowTextPair("重启自动恢复", "Shizuku 就绪即无感补齐 · 点此查看自启设置");
+        autoRestoreSubTv = (TextView) autoTexts.findViewWithTag("sub");
+        rowAuto.addView(autoTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        autoRestoreSwitch = new UiKit.AppleSwitchView(this, pal);
+        autoRestoreSwitch.setChecked(autoRestoreEnabled, false);
+        autoRestoreSwitch.setOnCheckedChangeListener(new UiKit.AppleSwitchView.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(UiKit.AppleSwitchView view, boolean isChecked) {
+                autoRestoreEnabled = isChecked;
+                OriginBackupStore.setAutoRestoreEnabled(MainActivity.this, isChecked);
+                if (!isChecked) {
+                    AutoRestoreManager.cancelScheduledJobs(MainActivity.this);
+                    AutoRestoreManager.dismissNotification(MainActivity.this);
+                } else {
+                    autoRestoreAttempted = false;
+                }
+                updateAutoRestoreSub();
+                showBanner(true, false,
+                        isChecked ? "已开启重启自动恢复" : "已关闭重启自动恢复",
+                        isChecked ? "手机重启后只要 Shizuku 就绪即自动后台恢复已守护卡槽" : "重启后将不会自动重应用，需手动点应用",
+                        null);
+            }
+        });
+        LinearLayout.LayoutParams aswLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aswLp.leftMargin = dp(8);
+        rowAuto.addView(autoRestoreSwitch, aswLp);
+        card.addView(rowAuto);
+
+        card.addView(UiKit.makeHairline(this, pal, 62));
+
         // 行 4：高级自定义参数（可平滑折叠展开）
         LinearLayout row4 = makeGroupedRow(0f, pal.cardRadiusDp, new View.OnClickListener() {
             @Override
@@ -961,6 +1063,7 @@ public final class MainActivity extends Activity {
         parent.addView(deepModeDescTv);
 
         updateDeepModeDesc();
+        updateAutoRestoreSub();
         syncDraftViews();
     }
 
@@ -1214,6 +1317,82 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void openAutoRestoreGuide() {
+        LogSheet.showAutoRestoreGuideDialog(
+                MainActivity.this,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1002);
+                        }
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        triggerManualAutoRestoreCheck();
+                    }
+                }
+        );
+    }
+
+    private void triggerManualAutoRestoreCheck() {
+        if (busy) return;
+        if (!shizukuBinderReady || !shizukuGranted) {
+            showBanner(false, false, "Shizuku 尚未就绪", "请先启动并授权 Shizuku 后再检测恢复", null);
+            return;
+        }
+        setBusy(true, "正在检测并恢复…");
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                final AutoRestoreManager.RunOutcome out = AutoRestoreManager.runSync(
+                        MainActivity.this, "ui_manual_check", false, true, false);
+                final List<SimAuditInfo> refreshed = SimInspector.scanAllSims(MainActivity.this);
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        sims = refreshed;
+                        setBusy(false, "立即应用掩埋");
+                        renderSimTabs();
+                        renderRadarCard();
+                        updateAutoRestoreSub();
+                        if (out.status == AutoRestoreManager.RunOutcome.STATUS_ALREADY_CLEAN) {
+                            showBanner(true, false, "所有守护卡槽均正常生效", "无需重复写入，当前隐蔽配置完整", null);
+                        } else if (out.status == AutoRestoreManager.RunOutcome.STATUS_SKIPPED_NO_PROFILES) {
+                            showBanner(true, true, "尚未加入任何守护卡槽", "先点击底部「立即应用掩埋」即可自动加入重启守护", null);
+                        } else if (out.result != null) {
+                            lastResult = out.result;
+                            showBanner(out.result.ok, out.result.partial, out.result.title,
+                                    out.result.summary + " (" + out.result.elapsedMs + "ms)", out.result);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void updateAutoRestoreSub() {
+        if (autoRestoreSubTv == null) return;
+        if (!autoRestoreEnabled) {
+            autoRestoreSubTv.setText("已关闭 · 点此查看重启机制说明");
+            return;
+        }
+        List<OriginBackupStore.ActiveProfile> profiles = OriginBackupStore.getAllActiveProfiles(this);
+        if (profiles.isEmpty()) {
+            autoRestoreSubTv.setText("应用后自动加入守护 · 点此查看自启设置");
+            return;
+        }
+        StringBuilder sb = new StringBuilder("已守护 ");
+        for (int i = 0; i < profiles.size(); i++) {
+            if (i > 0) sb.append(" · ");
+            sb.append(profiles.get(i).shortLabel());
+        }
+        sb.append(" · 点此设置自启");
+        autoRestoreSubTv.setText(sb.toString());
+    }
+
     private TextView makeSectionHeader(String text, int topMarginDp) {
         TextView tv = new TextView(this);
         tv.setText(text);
@@ -1384,9 +1563,23 @@ public final class MainActivity extends Activity {
                 final boolean fBinder = binderOk;
                 final boolean fGranted = granted;
                 final List<SimAuditInfo> scanned = SimInspector.scanAllSims(MainActivity.this);
+                OriginBackupStore.migrateLegacyChoicesIfNeeded(MainActivity.this, scanned);
                 for (SimAuditInfo info : scanned) {
                     OriginBackupStore.backupIfAbsent(MainActivity.this, info);
                 }
+
+                // 检测是否存在重启后配置失效的守护卡槽
+                boolean hasDrifted = false;
+                if (fBinder && fGranted && autoRestoreEnabled && !busy && !autoRestoreAttempted) {
+                    for (SimAuditInfo s : scanned) {
+                        OriginBackupStore.ActiveProfile p = OriginBackupStore.getActiveProfile(MainActivity.this, s.subId);
+                        if (p != null && AutoRestoreManager.needsRestore(s, p)) {
+                            hasDrifted = true;
+                            break;
+                        }
+                    }
+                }
+                final boolean shouldAutoRestore = hasDrifted;
 
                 mainHandler.post(new Runnable() {
                     @Override
@@ -1407,7 +1600,43 @@ public final class MainActivity extends Activity {
                         renderShizukuCard();
                         renderSimTabs();
                         renderRadarCard();
+                        updateAutoRestoreSub();
                         updateActionButtonsState();
+                        if (shouldAutoRestore && !busy) {
+                            autoRestoreAttempted = true;
+                            executeForegroundAutoRestore();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void executeForegroundAutoRestore() {
+        setBusy(true, "检测到重启失效，自动恢复中…");
+        showBanner(true, true, "检测到 SIM 配置因重启清空", "正在自动恢复上次守护的掩埋配置…", null);
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                final AutoRestoreManager.RunOutcome out = AutoRestoreManager.runSync(
+                        MainActivity.this, "ui_foreground", false, true, false);
+                final List<SimAuditInfo> refreshed = SimInspector.scanAllSims(MainActivity.this);
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        sims = refreshed;
+                        setBusy(false, "立即应用掩埋");
+                        renderSimTabs();
+                        renderRadarCard();
+                        updateAutoRestoreSub();
+                        if (out.result != null) {
+                            lastResult = out.result;
+                            showBanner(out.result.ok, out.result.partial, out.result.title,
+                                    out.result.summary + " (" + out.result.elapsedMs + "ms)", out.result);
+                            rootLayout.performHapticFeedback(out.result.ok
+                                    ? HapticFeedbackConstants.CONFIRM
+                                    : HapticFeedbackConstants.REJECT);
+                        }
                     }
                 });
             }
@@ -1468,9 +1697,12 @@ public final class MainActivity extends Activity {
         } else {
             shizukuDot.setBackground(UiKit.circle(pal.err));
             shizukuTitleTv.setText("未检测到 Shizuku");
-            shizukuSubTv.setText("请先启动 Shizuku 服务，再点击右上角刷新");
+            shizukuSubTv.setText(autoRestoreEnabled && OriginBackupStore.hasAnyActiveProfile(this)
+                    ? "启动 Shizuku 后将自动恢复重启前配置"
+                    : "请先启动 Shizuku 服务，再点击右上角刷新");
             shizukuReadyTag.setVisibility(View.GONE);
-            shizukuActionBtn.setText("重试");
+            boolean hasShizuku = AutoRestoreManager.buildShizukuLaunchIntent(this) != null;
+            shizukuActionBtn.setText(hasShizuku ? "启动 Shizuku" : "重试");
             shizukuActionBtn.setVisibility(View.VISIBLE);
             shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp, pal.err, 1.0f));
         }
@@ -1703,6 +1935,7 @@ public final class MainActivity extends Activity {
                         setBusy(false, "立即应用掩埋");
                         renderSimTabs();
                         renderRadarCard();
+                        updateAutoRestoreSub();
                         lastResult = res;
                         showBanner(res.ok, res.partial, res.title,
                                 res.summary + " (" + res.elapsedMs + "ms)", res);
@@ -1755,6 +1988,7 @@ public final class MainActivity extends Activity {
                         setBusy(false, "立即应用掩埋");
                         renderSimTabs();
                         renderRadarCard();
+                        updateAutoRestoreSub();
                         lastResult = res;
                         showBanner(res.ok, res.partial, res.title,
                                 res.summary + " (" + res.elapsedMs + "ms)", res);
