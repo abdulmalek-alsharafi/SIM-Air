@@ -391,9 +391,19 @@ public final class UpdateChecker {
     public static List<ChangelogEntry> getLocalChangelog() {
         List<ChangelogEntry> list = new ArrayList<>();
         list.add(new ChangelogEntry(
-                "2.4.2",
+                "2.4.3",
                 "2026-12-13",
                 "当前版本",
+                Arrays.asList(
+                        "彻底根治「还原后国家码自动跳回/卡在 JP」的问题：将永不被伪装污染的物理 SIM 真实 IMSI 提升为还原第一权威来源（并支持通过委派 TelephonyManager 直读），彻底拦截旧版被 44010/JP/NTT docomo 污染的本地脏备份与 SubscriptionInfo 缓存。",
+                        "修复美/加/墨等 6 位 PLMN 实体卡（如 T-Mobile US 310260）在国内漫游时反推 MCC/MNC 被误截为 5 位的问题，并增强跨国家脏备份自愈与还原成功后真实快照强制锁定。",
+                        "优化 Shizuku / Root 双通道还原时序：恢复 MCC/MNC 后改为轮询确认 simOperator 与 CarrierId 切回后再清空 CarrierConfig，扩大残留持久化覆写检测范围，并消除后台自动恢复与手动还原的竞态。"
+                )
+        ));
+        list.add(new ChangelogEntry(
+                "2.4.2",
+                "2026-12-13",
+                "还原修复",
                 Arrays.asList(
                         "彻底修复 Android 14–17（含红米/小米 HyperOS 等机型）点击「还原」提示成功但 SIM 国家码/运营商名未恢复的问题：新增双步原值回写脉冲引擎，先驱动 UiccProfile 写回真实国家码与运营商名，再彻底清空全部 CarrierConfig 覆盖。",
                         "修复 Shizuku 审计查询 CarrierConfig 时包名与 UID 不匹配导致的覆盖态漏检与原始备份污染，新增物理 SubscriptionInfo MCC/MNC 与真实 IMSI 多源反推，即使升级前已处于伪装态也能一键真还原。",

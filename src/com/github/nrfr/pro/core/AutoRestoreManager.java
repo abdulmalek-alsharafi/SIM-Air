@@ -49,6 +49,11 @@ public final class AutoRestoreManager {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
     private static volatile long lastRunElapsedMs = 0L;
+    private static volatile long lastManualResetElapsedMs = 0L;
+
+    public static void notifyManualReset() {
+        lastManualResetElapsedMs = SystemClock.elapsedRealtime();
+    }
 
     public interface AutoRestoreListener {
         void onAutoRestoreCompleted(StealthResult result, String trigger);
@@ -139,7 +144,8 @@ public final class AutoRestoreManager {
         }
 
         long nowElapsed = SystemClock.elapsedRealtime();
-        if (!forceBypassCooldown && (nowElapsed - lastRunElapsedMs) < MIN_COOLDOWN_MS) {
+        if (!forceBypassCooldown && ((nowElapsed - lastRunElapsedMs) < MIN_COOLDOWN_MS
+                || (lastManualResetElapsedMs > 0L && (nowElapsed - lastManualResetElapsedMs) < MIN_COOLDOWN_MS))) {
             return new RunOutcome(RunOutcome.STATUS_SKIPPED_BUSY_OR_COOLDOWN, null);
         }
 
@@ -214,11 +220,24 @@ public final class AutoRestoreManager {
                 return new RunOutcome(RunOutcome.STATUS_ALREADY_CLEAN, null);
             }
 
+            // 写入前二次确认档案仍处于守护态（关闭与用户点击「还原」之间的微秒级竞态窗口）
+            List<OriginBackupStore.ActiveProfile> finalTargets = new ArrayList<>();
+            for (OriginBackupStore.ActiveProfile p : needRestoreList) {
+                if (OriginBackupStore.getActiveProfile(appCtx, p.subId) != null) {
+                    finalTargets.add(p);
+                }
+            }
+            if (finalTargets.isEmpty()) {
+                cancelScheduledJobs(appCtx);
+                dismissNotification(appCtx);
+                return new RunOutcome(RunOutcome.STATUS_ALREADY_CLEAN, null);
+            }
+
             lastRunElapsedMs = SystemClock.elapsedRealtime();
-            LogStore.info("[AUTO:" + trigger + "] 通过 " + ch.activeShortLabel() + " 检测到 " + needRestoreList.size() + " 张 SIM 掩埋已失效，开始自动恢复…");
+            LogStore.info("[AUTO:" + trigger + "] 通过 " + ch.activeShortLabel() + " 检测到 " + finalTargets.size() + " 张 SIM 掩埋已失效，开始自动恢复…");
 
             // 4. 一次批处理恢复全部失效卡槽
-            StealthResult res = PrivClient.applyStealthBatch(appCtx, needRestoreList, trigger);
+            StealthResult res = PrivClient.applyStealthBatch(appCtx, finalTargets, trigger);
             if (res.ok) {
                 cancelScheduledJobs(appCtx);
                 OriginBackupStore.recordAutoRestoreResult(appCtx, res.summary);

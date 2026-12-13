@@ -139,7 +139,34 @@ public final class SimOriginResolver {
         return mapped != null ? mapped : "";
     }
 
-    /** 根据常见国内 PLMN 提供保底运营商名称（仅当备份缺失且无法读取原名称时兜底） */
+    /** 根据 MCC 判断标准 MNC 位数（北美/墨西哥等 3 位 MNC 返回 3，其余默认 2） */
+    public static int mncLengthForMcc(String mcc) {
+        String s = safe(mcc);
+        if (s.length() < 3) return 2;
+        String m = s.substring(0, 3);
+        if (!m.matches("\\d{3}")) return 2;
+        try {
+            Class<?> mccTable = Class.forName("com.android.internal.telephony.MccTable");
+            Method fn = mccTable.getMethod("smallestDigitsMccForMnc", int.class);
+            Object r = fn.invoke(null, Integer.parseInt(m));
+            if (r instanceof Integer) {
+                int v = (Integer) r;
+                if (v == 2 || v == 3) return v;
+            }
+        } catch (Throwable ignored) {}
+        if (m.equals("302") || m.equals("310") || m.equals("311") || m.equals("312")
+                || m.equals("313") || m.equals("314") || m.equals("315") || m.equals("316")
+                || m.equals("334") || m.equals("338") || m.equals("342") || m.equals("344")
+                || m.equals("346") || m.equals("348") || m.equals("350") || m.equals("352")
+                || m.equals("354") || m.equals("356") || m.equals("358") || m.equals("360")
+                || m.equals("365") || m.equals("366") || m.equals("376") || m.equals("708")
+                || m.equals("732")) {
+            return 3;
+        }
+        return 2;
+    }
+
+    /** 根据常见 PLMN 提供保底运营商名称（仅当备份缺失且无法读取原名称时兜底） */
     public static String fallbackCarrierNameForPlmn(String plmn) {
         String p = safe(plmn);
         if (p.equals("46000") || p.equals("46002") || p.equals("46004") || p.equals("46007") || p.equals("46008")) {
@@ -157,7 +184,35 @@ public final class SimOriginResolver {
         if (p.equals("46020")) {
             return "中国铁通";
         }
+        if (p.equals("310260") || p.equals("310240")) return "T-Mobile";
+        if (p.equals("310410")) return "AT&T";
+        if (p.equals("311480")) return "Verizon";
+        if (p.equals("44010")) return "NTT docomo";
+        if (p.equals("44020")) return "SoftBank";
+        if (p.equals("44051")) return "au";
+        if (p.equals("44011")) return "Rakuten";
+        if (p.equals("45400")) return "csl.";
+        if (p.equals("45406")) return "SmarTone";
+        if (p.equals("45412")) return "CMHK";
+        if (p.equals("46692")) return "Chunghwa Telecom";
+        if (p.equals("46697")) return "Taiwan Mobile";
+        if (p.equals("46601")) return "FarEasTone";
+        if (p.equals("52501")) return "Singtel";
+        if (p.equals("45005")) return "SKTelecom";
+        if (p.equals("23430")) return "EE";
+        if (p.equals("23415")) return "Vodafone UK";
         return "";
+    }
+
+    /** 判断某运营商名/卡槽名是否明显与 CN 物理卡冲突（用于拦截旧版残留的伪装名称） */
+    public static boolean looksLikeForeignCarrierForCn(String name) {
+        String low = safe(name).toLowerCase(Locale.ROOT);
+        if (low.isEmpty()) return false;
+        return low.contains("docomo") || low.contains("ntt") || low.contains("softbank")
+                || low.contains("kddi") || low.contains("rakuten") || low.equals("au")
+                || low.contains("t-mobile") || low.contains("at&t") || low.contains("verizon")
+                || low.contains("vodafone") || low.contains("singtel") || low.contains("starhub")
+                || low.contains("sktelecom") || low.contains("chunghwa") || low.contains("fareastone");
     }
 
     /**
@@ -232,8 +287,12 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 综合本地原始快照、物理 SubscriptionInfo MCC/MNC、物理 IMSI、当前网络信息，
+     * 综合真实物理 IMSI、SubscriptionInfo MCC/MNC、本地原始快照与当前网络信息，
      * 解析出保证干净、未受伪装污染的还原目标参数。
+     *
+     * 权威优先级：
+     * 1) 真实物理 IMSI（因掩埋时始终传 imsi=null，IccRecords.getIMSI() 永远是硬件原卡 IMSI，绝不会被伪装或旧版脏备份污染）；
+     * 2) 仅在极端 ROM 拦截 IMSI 读取时，降级到 SubscriptionInfo / 本地干净备份 / 基站兜底，并严格过滤历史脏备份。
      */
     public static ResetTarget resolveForReset(
             String backupOp,
@@ -265,53 +324,82 @@ public final class SimOriginResolver {
         String beforeNetName = before != null ? safe(before.networkOperatorName) : "";
         String beforeOverrideCar = before != null ? safe(before.overrideCarrier) : "";
 
-        // 1. 解析真实原始 MCC/MNC（优先物理 SubscriptionInfo -> 干净备份 -> 真实 IMSI -> 干净 beforeSimOp -> 基站兜底）
+        boolean hasRealImsi = imsi.length() >= 5 && imsi.substring(0, 5).matches("\\d{5}");
+
+        // 1. 解析真实原始 MCC/MNC（物理 IMSI 最高权威，彻底杜绝旧版被 44010/JP 污染的备份把卡拉向日本）
         String restoreOp = "";
         String opSrc = "";
 
-        boolean backupOpClean = isValidPlmn(bOp)
-                && (lMcc.isEmpty() || !bOp.equals(lMcc) || bOp.equals(subMccMnc));
-
-        if (isValidPlmn(subMccMnc) && (lMcc.isEmpty() || !subMccMnc.equals(lMcc) || subMccMnc.equals(bOp))) {
-            restoreOp = subMccMnc;
-            opSrc = "SubscriptionInfo";
-        } else if (backupOpClean) {
-            restoreOp = bOp;
-            opSrc = "Backup";
-        } else if (imsi.length() >= 5 && imsi.substring(0, 5).matches("\\d{5}")) {
-            // 若当前网络运营商前 5 位与 IMSI 一致且长度为 6，优先匹配 6 位；否则取 5 位
-            if (isValidPlmn(beforeNetOp) && beforeNetOp.length() == 6 && imsi.startsWith(beforeNetOp)) {
+        if (hasRealImsi) {
+            String imsiMcc = imsi.substring(0, 3);
+            if (isValidPlmn(subMccMnc) && imsi.startsWith(subMccMnc)) {
+                restoreOp = subMccMnc;
+                opSrc = "IMSI+SubInfo";
+            } else if (isValidPlmn(bOp) && imsi.startsWith(bOp)) {
+                restoreOp = bOp;
+                opSrc = "IMSI+Backup";
+            } else if (isValidPlmn(beforeNetOp) && imsi.startsWith(beforeNetOp)) {
                 restoreOp = beforeNetOp;
+                opSrc = "IMSI+Net";
+            } else if (isValidPlmn(beforeSimOp) && imsi.startsWith(beforeSimOp)) {
+                restoreOp = beforeSimOp;
+                opSrc = "IMSI+CurSim";
             } else {
-                restoreOp = imsi.substring(0, 5);
+                int mncLen = mncLengthForMcc(imsiMcc);
+                if (mncLen == 3 && imsi.length() >= 6 && imsi.substring(0, 6).matches("\\d{6}")) {
+                    restoreOp = imsi.substring(0, 6);
+                } else {
+                    restoreOp = imsi.substring(0, 5);
+                }
+                opSrc = "IMSI";
             }
-            opSrc = "IMSI";
-        } else if (isValidPlmn(beforeSimOp) && (lMcc.isEmpty() || !beforeSimOp.equals(lMcc))) {
-            restoreOp = beforeSimOp;
-            opSrc = "CurrentSim";
-        } else if (isValidPlmn(beforeNetOp)) {
-            restoreOp = beforeNetOp;
-            opSrc = "NetworkFallback";
+        } else {
+            // 降级路径（无 IMSI 时）：不再用 subMccMnc.equals(bOp) 放行双双被污染的 44010
+            if (isValidPlmn(subMccMnc) && (lMcc.isEmpty() || !subMccMnc.equals(lMcc))) {
+                restoreOp = subMccMnc;
+                opSrc = "SubscriptionInfo";
+            } else if (isValidPlmn(beforeSimOp)
+                    && (lMcc.isEmpty() || !beforeSimOp.equals(lMcc))
+                    && beforeSimOp.equals(beforeNetOp)) {
+                restoreOp = beforeSimOp;
+                opSrc = "CurrentSim+Net";
+            } else if (isValidPlmn(bOp) && (lMcc.isEmpty() || !bOp.equals(lMcc))) {
+                restoreOp = bOp;
+                opSrc = "Backup";
+            } else if (isValidPlmn(beforeSimOp) && (lMcc.isEmpty() || !beforeSimOp.equals(lMcc))) {
+                restoreOp = beforeSimOp;
+                opSrc = "CurrentSim";
+            } else if (isValidPlmn(beforeNetOp)) {
+                restoreOp = beforeNetOp;
+                opSrc = "NetworkFallback";
+            } else if (isValidPlmn(subMccMnc)) {
+                restoreOp = subMccMnc;
+                opSrc = "SubInfoFallback";
+            } else if (isValidPlmn(bOp)) {
+                restoreOp = bOp;
+                opSrc = "BackupFallback";
+            }
         }
 
-        // 2. 解析真实原始 2 位小写国家码（如 "cn"）
+        // 2. 解析真实原始 2 位小写国家码（如 "cn" / "us"）
         String mccDerivedIso = mccToIso(restoreOp);
-        if (mccDerivedIso.isEmpty() && imsi.length() >= 3) {
+        if (mccDerivedIso.isEmpty() && hasRealImsi) {
             mccDerivedIso = mccToIso(imsi.substring(0, 3));
         }
 
         String restoreIso = "";
         String isoSrc = "";
         boolean backupIsoClean = isValidIso(bIso)
-                && (lIso.isEmpty() || !bIso.equals(lIso) || bIso.equals(mccDerivedIso))
-                && (mccDerivedIso.isEmpty() || bIso.equals(mccDerivedIso));
+                && (mccDerivedIso.isEmpty() || bIso.equals(mccDerivedIso))
+                && (lIso.isEmpty() || !bIso.equals(lIso) || bIso.equals(mccDerivedIso));
 
-        if (backupIsoClean) {
+        if (isValidIso(mccDerivedIso)) {
+            restoreIso = mccDerivedIso;
+            String mccTag = restoreOp.length() >= 3 ? restoreOp.substring(0, 3) : imsi.substring(0, 3);
+            isoSrc = (hasRealImsi ? "IMSI-MCC(" : "MCC(") + mccTag + ")";
+        } else if (backupIsoClean) {
             restoreIso = bIso;
             isoSrc = "Backup";
-        } else if (isValidIso(mccDerivedIso)) {
-            restoreIso = mccDerivedIso;
-            isoSrc = "MCC(" + (restoreOp.length() >= 3 ? restoreOp.substring(0, 3) : imsi.substring(0, 3)) + ")";
         } else if (isValidIso(beforeNetIso) && (!lIso.isEmpty() && lIso.equals(beforeSimIso))) {
             restoreIso = beforeNetIso;
             isoSrc = "NetworkFallback";
@@ -323,26 +411,47 @@ public final class SimOriginResolver {
             isoSrc = "BackupRaw";
         }
 
+        // 判定本地旧备份是否与真实物理卡一致（若旧备份曾被 44010/JP 污染，则其 name/disp 必须一并抛弃）
+        boolean backupOpConsistent = bOp.isEmpty() || restoreOp.isEmpty()
+                || (bOp.length() >= 3 && restoreOp.length() >= 3
+                && bOp.substring(0, 3).equals(restoreOp.substring(0, 3)));
+        boolean backupIsoConsistent = bIso.isEmpty() || restoreIso.isEmpty()
+                || bIso.equalsIgnoreCase(restoreIso);
+        boolean backupTrusted = backupOpConsistent && backupIsoConsistent;
+        boolean sameMccAsNet = restoreOp.length() >= 3 && beforeNetOp.length() >= 3
+                && restoreOp.substring(0, 3).equals(beforeNetOp.substring(0, 3));
+        String plmnFallbackName = fallbackCarrierNameForPlmn(restoreOp);
+
         // 3. 解析真实原始 SIM 运营商名称
         String restoreName = "";
-        if (!bName.isEmpty() && (lCar.isEmpty() || !bName.equalsIgnoreCase(lCar))) {
+        boolean bNameUsable = backupTrusted && !bName.isEmpty()
+                && !("cn".equals(restoreIso) && looksLikeForeignCarrierForCn(bName))
+                && (lCar.isEmpty() || !bName.equalsIgnoreCase(lCar)
+                || (!plmnFallbackName.isEmpty() && bName.equalsIgnoreCase(plmnFallbackName)));
+        if (bNameUsable) {
             restoreName = bName;
-        } else if (!beforeNetName.isEmpty()
+        } else if (sameMccAsNet && !beforeNetName.isEmpty()
+                && !("cn".equals(restoreIso) && looksLikeForeignCarrierForCn(beforeNetName))
                 && (lCar.isEmpty() || !beforeNetName.equalsIgnoreCase(lCar))
                 && (beforeOverrideCar.isEmpty() || !beforeNetName.equalsIgnoreCase(beforeOverrideCar))) {
             restoreName = beforeNetName;
         } else {
-            restoreName = fallbackCarrierNameForPlmn(restoreOp);
+            restoreName = plmnFallbackName;
         }
 
-        // 4. 解析真实卡槽显示名（若无干净备份则返回 ""，SubscriptionManagerService.setDisplayNameUsingSrc("", subId, 2) 会自动重置为真实运营商名）
+        // 4. 解析真实卡槽显示名（若旧备份受污染或缺失则返回 ""，由系统自动重置为真实运营商名）
         String restoreDisplayName = "";
-        if (!bDisp.isEmpty() && (lCar.isEmpty() || !bDisp.equalsIgnoreCase(lCar))) {
+        boolean bDispUsable = backupTrusted && !bDisp.isEmpty()
+                && !("cn".equals(restoreIso) && looksLikeForeignCarrierForCn(bDisp))
+                && (lCar.isEmpty() || !bDisp.equalsIgnoreCase(lCar)
+                || (hasRealImsi && isValidPlmn(bOp) && imsi.startsWith(bOp)));
+        if (bDispUsable) {
             restoreDisplayName = bDisp;
         }
 
         String hint = "op=" + (restoreOp.isEmpty() ? "—" : restoreOp + "[" + opSrc + "]")
-                + " iso=" + (restoreIso.isEmpty() ? "—" : restoreIso + "[" + isoSrc + "]");
+                + " iso=" + (restoreIso.isEmpty() ? "—" : restoreIso + "[" + isoSrc + "]")
+                + (backupTrusted ? "" : " (已拦截旧脏备份)");
         return new ResetTarget(restoreOp, restoreIso, restoreName, restoreDisplayName, iccid, hint);
     }
 

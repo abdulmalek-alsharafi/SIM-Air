@@ -7,6 +7,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.os.Bundle;
 import android.os.IBinder;
+import com.github.nrfr.pro.core.AutoRestoreManager;
 import com.github.nrfr.pro.core.LogStore;
 import com.github.nrfr.pro.core.OriginBackupStore;
 import com.github.nrfr.pro.core.SimInspector;
@@ -569,8 +570,9 @@ public final class PrivClient {
             return new StealthResult(false, false, true, -1,
                     "未选择有效 SIM 卡", "请先选择要还原的 SIM 卡槽", "", 0);
         }
-        // 先解除自动恢复守护，防止系统广播导致自动恢复与手动还原冲突
+        // 先解除自动恢复守护并标记手动还原窗口，防止后台广播/Job 与手动还原竞态冲突
         OriginBackupStore.clearActiveProfile(context, sim.subId);
+        AutoRestoreManager.notifyManualReset();
         OriginBackupStore.OriginSnapshot backup = OriginBackupStore.getBackup(context, sim.subId);
         String lastIso = OriginBackupStore.getLastIso(context, sim.subId);
         String lastCarrier = OriginBackupStore.getLastCarrier(context, sim.subId);
@@ -698,7 +700,12 @@ public final class PrivClient {
                         + "（期望 " + restoreOp + "）");
             }
 
-            if (coreOk && isoVerified && !after.hasOverride()) {
+            if (coreOk && isoVerified && opVerified && !after.hasOverride()) {
+                OriginBackupStore.saveVerifiedOrigin(
+                        context, sim.subId,
+                        after.simOperator, after.simCountryIso,
+                        after.simOperatorName, after.subDisplayName);
+            } else if (coreOk && isoVerified && !after.hasOverride()) {
                 OriginBackupStore.backupIfAbsent(context, after);
             }
 

@@ -124,22 +124,37 @@ public final class OriginBackupStore {
                 && !mccDerivedIso.isEmpty() && !infoIso.equalsIgnoreCase(mccDerivedIso))
                 || (!mccDerivedIso.isEmpty() && !infoIso.isEmpty() && !infoIso.equalsIgnoreCase(mccDerivedIso));
 
-        boolean opPolluted = !curOrigOp.isEmpty() && !lastMcc.isEmpty()
+        boolean infoLooksAuthentic = !infoOpLooksSpoofed && !infoIsoLooksSpoofed
+                && SimOriginResolver.isValidPlmn(infoOp)
+                && SimOriginResolver.isValidIso(infoIso)
+                && infoIso.equalsIgnoreCase(mccDerivedIso)
+                && (lastMcc.isEmpty() || !infoOp.equals(lastMcc));
+        boolean origMccMismatched = infoLooksAuthentic && !curOrigOp.isEmpty()
+                && curOrigOp.length() >= 3 && infoOp.length() >= 3
+                && !curOrigOp.substring(0, 3).equals(infoOp.substring(0, 3));
+
+        boolean opPolluted = origMccMismatched
+                || (!curOrigOp.isEmpty() && !lastMcc.isEmpty()
                 && curOrigOp.equals(lastMcc)
                 && !infoOp.isEmpty()
-                && !infoOp.equals(lastMcc);
-        boolean isoPolluted = !curOrigIso.isEmpty() && !lastIso.isEmpty()
+                && !infoOp.equals(lastMcc));
+        boolean isoPolluted = origMccMismatched
+                || (!curOrigIso.isEmpty() && !lastIso.isEmpty()
                 && curOrigIso.equalsIgnoreCase(lastIso)
                 && !infoIso.isEmpty()
-                && !infoIso.equalsIgnoreCase(lastIso);
-        boolean namePolluted = !curOrigName.isEmpty() && !lastCar.isEmpty()
+                && !infoIso.equalsIgnoreCase(lastIso));
+        boolean namePolluted = origMccMismatched
+                || ("cn".equalsIgnoreCase(mccDerivedIso) && SimOriginResolver.looksLikeForeignCarrierForCn(curOrigName))
+                || (!curOrigName.isEmpty() && !lastCar.isEmpty()
                 && curOrigName.equalsIgnoreCase(lastCar)
                 && !info.simOperatorName.isEmpty()
-                && !info.simOperatorName.equalsIgnoreCase(lastCar);
-        boolean dispPolluted = !curOrigDisp.isEmpty() && !lastCar.isEmpty()
+                && !info.simOperatorName.equalsIgnoreCase(lastCar));
+        boolean dispPolluted = origMccMismatched
+                || ("cn".equalsIgnoreCase(mccDerivedIso) && SimOriginResolver.looksLikeForeignCarrierForCn(curOrigDisp))
+                || (!curOrigDisp.isEmpty() && !lastCar.isEmpty()
                 && curOrigDisp.equalsIgnoreCase(lastCar)
                 && !info.subDisplayName.isEmpty()
-                && !info.subDisplayName.equalsIgnoreCase(lastCar);
+                && !info.subDisplayName.equalsIgnoreCase(lastCar));
 
         SharedPreferences.Editor ed = sp.edit();
         boolean changed = false;
@@ -161,16 +176,28 @@ public final class OriginBackupStore {
         }
         if (!sp.contains(keyName) || namePolluted) {
             String bestName = !info.simOperatorName.isEmpty() ? info.simOperatorName : info.networkOperatorName;
-            if (!bestName.isEmpty() && (lastCar.isEmpty() || !bestName.equalsIgnoreCase(lastCar))) {
+            if (!bestName.isEmpty()
+                    && !("cn".equalsIgnoreCase(candidateIso) && SimOriginResolver.looksLikeForeignCarrierForCn(bestName))
+                    && (lastCar.isEmpty() || !bestName.equalsIgnoreCase(lastCar))) {
                 ed.putString(keyName, bestName);
+                changed = true;
+            } else if (namePolluted) {
+                ed.remove(keyName);
                 changed = true;
             }
         }
         if ((!sp.contains(keyDisp) || dispPolluted) && !info.subDisplayName.isEmpty()) {
-            if (lastCar.isEmpty() || !info.subDisplayName.equalsIgnoreCase(lastCar)) {
+            if (!("cn".equalsIgnoreCase(candidateIso) && SimOriginResolver.looksLikeForeignCarrierForCn(info.subDisplayName))
+                    && (lastCar.isEmpty() || !info.subDisplayName.equalsIgnoreCase(lastCar))) {
                 ed.putString(keyDisp, info.subDisplayName);
                 changed = true;
+            } else if (dispPolluted) {
+                ed.remove(keyDisp);
+                changed = true;
             }
+        } else if (dispPolluted) {
+            ed.remove(keyDisp);
+            changed = true;
         }
         if (changed) {
             ed.apply();
@@ -181,6 +208,43 @@ public final class OriginBackupStore {
                     + " name=" + info.simOperatorName
                     + " disp=" + info.subDisplayName);
         }
+    }
+
+    /**
+     * 在一次完整的「还原」执行成功且实值核验通过后调用：
+     * 无条件用已验证的真实物理卡参数覆盖旧快照，彻底清除旧版本遗留的 44010/JP/NTT docomo 等脏备份。
+     */
+    public static void saveVerifiedOrigin(
+            Context ctx, int subId, String op, String iso, String name, String displayName
+    ) {
+        if (ctx == null || subId <= 0 || !isStorageUnlocked(ctx)) return;
+        String cleanOp = op == null ? "" : op.trim();
+        String cleanIso = iso == null ? "" : iso.trim().toLowerCase(Locale.ROOT);
+        String cleanName = name == null ? "" : name.trim();
+        String cleanDisp = displayName == null ? "" : displayName.trim();
+        if (!SimOriginResolver.isValidPlmn(cleanOp) && !SimOriginResolver.isValidIso(cleanIso)) return;
+
+        SharedPreferences sp = prefs(ctx);
+        SharedPreferences.Editor ed = sp.edit();
+        if (SimOriginResolver.isValidPlmn(cleanOp)) {
+            ed.putString("orig_op_" + subId, cleanOp);
+        }
+        if (SimOriginResolver.isValidIso(cleanIso)) {
+            ed.putString("orig_iso_" + subId, cleanIso);
+        }
+        if (!cleanName.isEmpty() && !("cn".equals(cleanIso) && SimOriginResolver.looksLikeForeignCarrierForCn(cleanName))) {
+            ed.putString("orig_name_" + subId, cleanName);
+        } else {
+            ed.remove("orig_name_" + subId);
+        }
+        if (!cleanDisp.isEmpty() && !("cn".equals(cleanIso) && SimOriginResolver.looksLikeForeignCarrierForCn(cleanDisp))) {
+            ed.putString("orig_disp_" + subId, cleanDisp);
+        } else {
+            ed.remove("orig_disp_" + subId);
+        }
+        ed.apply();
+        LogStore.info("已锁定真实 SIM 原始快照 sub=" + subId + " op=" + cleanOp + " iso=" + cleanIso
+                + " name=" + cleanName + " disp=" + cleanDisp);
     }
 
     public static OriginSnapshot getBackup(Context ctx, int subId) {
@@ -247,7 +311,7 @@ public final class OriginBackupStore {
                 .apply();
     }
 
-    /** 清除某张 SIM 卡的自动恢复档案（用户主动点击还原时调用） */
+    /** 清除某张 SIM 卡的自动恢复档案（用户主动点击还原时调用，同步落盘杜绝后台竞态） */
     public static void clearActiveProfile(Context ctx, int subId) {
         if (!isStorageUnlocked(ctx) || subId <= 0) return;
         SharedPreferences sp = prefs(ctx);
@@ -256,7 +320,11 @@ public final class OriginBackupStore {
         sp.edit()
                 .putBoolean("active_enabled_" + subId, false)
                 .putString("active_sub_ids", joinSet(ids))
-                .apply();
+                .commit();
+        if (ids.isEmpty()) {
+            AutoRestoreManager.cancelScheduledJobs(ctx);
+            AutoRestoreManager.dismissNotification(ctx);
+        }
     }
 
     /** 查询指定 subId 当前是否处于自动恢复守护中；兼容从 v2.2.0 升级（自动迁移最近应用过的选择） */

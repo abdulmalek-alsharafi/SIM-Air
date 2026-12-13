@@ -9,6 +9,7 @@ import android.os.Process;
 import android.telephony.CarrierConfigManager;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
+import android.telephony.TelephonyManager;
 import com.github.nrfr.pro.core.LogStore;
 import com.github.nrfr.pro.core.OriginBackupStore;
 import com.github.nrfr.pro.core.SimInspector;
@@ -326,7 +327,7 @@ public final class PrivRunner {
             LogStore.warn("Layer3(Reset BrandOverride): " + brandErr);
         }
 
-        // 3. 恢复 Layer 1: SIM 底层编码 MCC/MNC & SPN，并等待 CarrierResolver 切回真实 CarrierId
+        // 3. 恢复 Layer 1: SIM 底层编码 MCC/MNC & SPN，并轮询等待 CarrierResolver 切回真实 CarrierId
         if (SimOriginResolver.isValidPlmn(target.restoreOp)) {
             totalLayers++;
             String spnArg = target.restoreName.isEmpty() ? null : target.restoreName;
@@ -335,7 +336,14 @@ public final class PrivRunner {
                 okLayers++;
                 stepNotes.add("✓ [深度层] SIM 底层编码 (MCC/MNC) 已恢复: " + target.restoreOp);
                 LogStore.ok("Layer1(Reset CarrierTestOverride) -> " + target.restoreOp + " spn=" + fmtVal(spnArg));
-                sleepQuiet(320);
+                for (int i = 0; i < 10; i++) {
+                    SimAuditInfo opProbe = SimInspector.inspectSimBasic(context, slotIndex, subId);
+                    if (target.restoreOp.equals(opProbe.simOperator)) {
+                        break;
+                    }
+                    sleepQuiet(80);
+                }
+                sleepQuiet(150);
             } else {
                 stepNotes.add("! [深度层] SIM 底层编码恢复受限: " + r1);
                 LogStore.warn("Layer1(Reset CarrierTestOverride) skipped: " + r1);
@@ -377,13 +385,13 @@ public final class PrivRunner {
             okLayers++;
             sleepQuiet(180);
 
-            // 检查是否存在旧版遗留且受策略保护无法删除的 mPersistentOverrideConfigs
+            // 检查是否存在任意残留且受策略保护无法删除的 mPersistentOverrideConfigs（兼容历史/跨国家/原版残留）
             SimAuditInfo mid = SimInspector.inspectSim(context, slotIndex, subId);
             boolean legacyPersistentStuck =
-                    (!lastIso.isEmpty() && lastIso.equalsIgnoreCase(mid.overrideIso)
-                            && !lastIso.equalsIgnoreCase(target.restoreIso))
-                            || (!lastCarrier.isEmpty() && lastCarrier.equalsIgnoreCase(mid.overrideCarrier)
-                            && !lastCarrier.equalsIgnoreCase(target.restoreName));
+                    (!mid.overrideIso.isEmpty() && !mid.overrideIso.equalsIgnoreCase(target.restoreIso))
+                            || (!mid.overrideCarrier.isEmpty()
+                            && !target.restoreName.isEmpty()
+                            && !mid.overrideCarrier.equalsIgnoreCase(target.restoreName));
             if (legacyPersistentStuck) {
                 PersistableBundle neutralize = SimOriginResolver.buildNeutralizePersistentConfig(
                         target.restoreIso, target.restoreName);
@@ -445,7 +453,12 @@ public final class PrivRunner {
                     + "（期望 " + target.restoreOp + "）");
         }
 
-        if (coreCarrierConfigOk && isoVerified && !after.hasOverride()) {
+        if (coreCarrierConfigOk && isoVerified && opVerified && !after.hasOverride()) {
+            OriginBackupStore.saveVerifiedOrigin(
+                    context, subId,
+                    after.simOperator, after.simCountryIso,
+                    after.simOperatorName, after.subDisplayName);
+        } else if (coreCarrierConfigOk && isoVerified && !after.hasOverride()) {
             OriginBackupStore.backupIfAbsent(context, after);
         }
 
@@ -744,6 +757,19 @@ public final class PrivRunner {
     }
 
     private static String queryRealImsiDelegated(Context context, int subId) {
+        // 1. 优先通过当前已委派 Shell 权限的 TelephonyManager 直读物理 IMSI（无包名错配风险）
+        try {
+            TelephonyManager baseTm = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
+            if (baseTm != null) {
+                TelephonyManager subTm = baseTm.createForSubscriptionId(subId);
+                Method getSubId = TelephonyManager.class.getMethod("getSubscriberId");
+                Object r = getSubId.invoke(subTm);
+                if (r instanceof String && ((String) r).trim().length() >= 5) {
+                    return ((String) r).trim();
+                }
+            }
+        } catch (Throwable ignored) {}
+        // 2. 兜底直连 IPhoneSubInfo Binder（先委派上下文，再 ShizukuBinderWrapper）
         try {
             IBinder raw = SimInspector.getSystemServiceBinder("iphonesubinfo");
             if (raw != null) {

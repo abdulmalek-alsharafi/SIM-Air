@@ -403,7 +403,7 @@ public final class RootMain {
             notes.add("· [品牌层] 品牌覆盖清除跳过: " + brandErr);
         }
 
-        // 3. 恢复 Layer 1: SIM MCC/MNC & SPN 并等待 CarrierResolver 切回真实 CarrierId
+        // 3. 恢复 Layer 1: SIM MCC/MNC & SPN 并轮询等待 CarrierResolver 切回真实 CarrierId
         if (SimOriginResolver.isValidPlmn(target.restoreOp)) {
             totalLayers++;
             String spnArg = target.restoreName.isEmpty() ? null : target.restoreName;
@@ -411,7 +411,14 @@ public final class RootMain {
             if (r1 == null) {
                 okLayers++;
                 notes.add("✓ [深度层] SIM 底层编码 (MCC/MNC) 已恢复: " + target.restoreOp);
-                sleepQuiet(320);
+                for (int i = 0; i < 10; i++) {
+                    String curOp = readSimOperatorForPhone(phoneId);
+                    if (target.restoreOp.equals(curOp)) {
+                        break;
+                    }
+                    sleepQuiet(80);
+                }
+                sleepQuiet(150);
             } else {
                 notes.add("! [深度层] SIM 底层编码恢复受限: " + r1);
             }
@@ -455,10 +462,10 @@ public final class RootMain {
             String midCar = (midCfg != null && midCfg.getBoolean("carrier_name_override_bool", false))
                     ? nonNull(midCfg.getString("carrier_name_string")) : "";
             boolean legacyPersistentStuck =
-                    (!lastIso.isEmpty() && lastIso.equalsIgnoreCase(midIso)
-                            && !lastIso.equalsIgnoreCase(target.restoreIso))
-                            || (!lastCarrier.isEmpty() && lastCarrier.equalsIgnoreCase(midCar)
-                            && !lastCarrier.equalsIgnoreCase(target.restoreName));
+                    (!midIso.isEmpty() && !midIso.equalsIgnoreCase(target.restoreIso))
+                            || (!midCar.isEmpty()
+                            && !target.restoreName.isEmpty()
+                            && !midCar.equalsIgnoreCase(target.restoreName));
             if (legacyPersistentStuck) {
                 PersistableBundle neutralize = SimOriginResolver.buildNeutralizePersistentConfig(
                         target.restoreIso, target.restoreName);
@@ -609,6 +616,28 @@ public final class RootMain {
                 String[] parts = prop.split(",", -1);
                 if (phoneId >= 0 && phoneId < parts.length) {
                     return parts[phoneId].trim().toLowerCase(Locale.ROOT);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private static String readSimOperatorForPhone(int phoneId) {
+        try {
+            Method m = TelephonyManager.class.getMethod("getSimOperatorNumericForPhone", int.class);
+            Object r = m.invoke(null, phoneId);
+            if (r instanceof String && !((String) r).trim().isEmpty()) {
+                return ((String) r).trim();
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Method get = sp.getMethod("get", String.class, String.class);
+            String prop = (String) get.invoke(null, "gsm.sim.operator.numeric", "");
+            if (prop != null && !prop.isEmpty()) {
+                String[] parts = prop.split(",", -1);
+                if (phoneId >= 0 && phoneId < parts.length) {
+                    return parts[phoneId].trim();
                 }
             }
         } catch (Throwable ignored) {}
