@@ -519,22 +519,31 @@ public final class LogSheet {
         final UiKit.Palette pal = UiKit.palette(context);
         DeviceEnvDetector.DeviceProfile dev = pal.device;
         final String info = AppMeta.APP_NAME + " v" + AppMeta.VERSION_NAME + " · 无痕 SIM 运营商掩埋工具\n"
-                + "包名：" + AppMeta.PACKAGE_NAME + "\n\n"
-                + "开源仓库与作者信息：\n"
+                + "包名：" + AppMeta.PACKAGE_NAME + " · 许可：" + AppMeta.LICENSE_NAME + "\n"
+                + "性质：非官方社区衍生与深度重构版本（与原作者无官方隶属关系）\n\n"
+                + "原开源项目与原作者标识：\n"
+                + "· 原作者：" + AppMeta.ORIG_AUTHOR + "（GitHub @" + AppMeta.ORIG_AUTHOR_HANDLE + "）\n"
+                + "· 原项目仓库：" + AppMeta.ORIG_REPO_URL + "\n"
+                + "· 原包名与协议：" + AppMeta.ORIG_PACKAGE_NAME + " · " + AppMeta.LICENSE_NAME + "\n\n"
+                + "本衍生版仓库与维护者：\n"
                 + "· GitHub 仓库：" + AppMeta.GITHUB_REPO_URL + "\n"
-                + "· 作者抖音号：" + AppMeta.DOUYIN_ID + "\n\n"
+                + "· 二开维护抖音：" + AppMeta.DOUYIN_ID + "\n\n"
                 + "当前设备自动识别结果：\n"
                 + "· 设备机型：" + dev.marketModel + "\n"
                 + "· 识别系统：" + dev.osDisplayName + " (" + dev.romFamily.styleTag + ")\n"
                 + "· 系统版本：" + dev.getAndroidLabel() + "\n"
                 + "· 当前视觉：" + pal.activeStyleName + "\n\n"
-                + "核心亮点：\n"
+                + "核心重构亮点：\n"
                 + "1. 双引擎零闪退提权：同时支持原生 Root 直连（Magisk / KernelSU / APatch，UID 0 独立进程免 Shizuku）与 Shizuku 免 Root 通道，自由一键切换。\n"
                 + "2. Apple HIG 旗舰重塑：渐变雾化顶栏、同心全圆润可拖动 SIM 滑块、自绘矢量图标、iOS 弹簧开关与悬浮液态玻璃底栏。\n"
                 + "3. 全版本与全系统自适应：兼容 Android 8–17（API 26–37+），自动识别 OriginOS / HyperOS / ColorOS / One UI / HarmonyOS / MagicOS / OxygenOS / Flyme / Pixel 并匹配专属视觉。\n"
                 + "4. 四层无痕掩埋与自动恢复：全维度 8 项 SIM 审计；Root 模式开机即零依赖直连恢复，免 Root 模式监听 Shizuku / Wi-Fi 自动补齐。\n"
                 + "5. 更新日志与 GitHub 自动更新：每次更新后首次启动自动弹出新特性弹窗，启动自动检测 GitHub 新版本并提供 APK 直链下载。\n\n"
-                + "致敬原开源项目：Ackites/Nrfr (com.github.nrfr)";
+                + "开源许可与第三方致谢：\n"
+                + "· 本项目遵循 Apache License 2.0 开源（详见仓库 LICENSE / NOTICE）。\n"
+                + "· Ackites/Nrfr（原作者 Antkites）— Apache License 2.0\n"
+                + "· RikkaApps/Shizuku-API（Copyright (c) 2021 RikkaW）— MIT License\n"
+                + "· LSPosed/AndroidHiddenApiBypass — Apache License 2.0";
 
         final Dialog dialog = new Dialog(context, android.R.style.Theme_Translucent_NoTitleBar);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -562,10 +571,11 @@ public final class LogSheet {
 
         ScrollView sv = new ScrollView(context);
         sv.setVerticalScrollBarEnabled(false);
+        int maxScrollH = (int) (context.getResources().getDisplayMetrics().heightPixels * 0.56f);
         LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, maxScrollH);
         svLp.topMargin = UiKit.dp(context, 12);
-        svLp.bottomMargin = UiKit.dp(context, 16);
+        svLp.bottomMargin = UiKit.dp(context, 14);
 
         TextView bodyTv = new TextView(context);
         bodyTv.setText(info);
@@ -576,11 +586,56 @@ public final class LogSheet {
         sv.addView(bodyTv);
         card.addView(sv, svLp);
 
+        // 第一行快捷入口：原项目 Ackites/Nrfr & 复制二开抖音号
+        LinearLayout linkRow = new LinearLayout(context);
+        linkRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lrLp.bottomMargin = UiKit.dp(context, 10);
+
+        TextView origBtn = makePill(context, pal, "原项目 · Ackites", pal.accentText, pal.accentSoft);
+        origBtn.setGravity(Gravity.CENTER);
+        origBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(AppMeta.ORIG_REPO_URL));
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(it);
+                } catch (Throwable ignored) {
+                    ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("Ackites/Nrfr", AppMeta.ORIG_REPO_URL));
+                        Toast.makeText(context, "已复制原项目链接", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            }
+        });
+        LinearLayout.LayoutParams obLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        obLp.rightMargin = UiKit.dp(context, 8);
+        linkRow.addView(origBtn, obLp);
+
+        TextView dyBtn = makePill(context, pal, "复制抖音号", pal.textPrimary, pal.surfaceAlt);
+        dyBtn.setGravity(Gravity.CENTER);
+        dyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("Douyin ID", AppMeta.DOUYIN_ID));
+                    Toast.makeText(context, "已复制二开维护者抖音号：" + AppMeta.DOUYIN_ID, Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        linkRow.addView(dyBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(linkRow, lrLp);
+
+        // 第二行主操作：本仓库 & 完成
         LinearLayout btnRow = new LinearLayout(context);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.END);
 
-        TextView repoBtn = makePill(context, pal, "GitHub 仓库", pal.accentText, pal.accentSoft);
+        TextView repoBtn = makePill(context, pal, "衍生仓库", pal.textPrimary, pal.surfaceAlt);
         repoBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -601,22 +656,6 @@ public final class LogSheet {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rLp.rightMargin = UiKit.dp(context, 8);
         btnRow.addView(repoBtn, rLp);
-
-        TextView dyBtn = makePill(context, pal, "复制抖音号", pal.textPrimary, pal.surfaceAlt);
-        dyBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    cm.setPrimaryClip(ClipData.newPlainText("Douyin ID", AppMeta.DOUYIN_ID));
-                    Toast.makeText(context, "已复制抖音号：" + AppMeta.DOUYIN_ID, Toast.LENGTH_SHORT).show();
-                }
-            }
-        });
-        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dLp.rightMargin = UiKit.dp(context, 8);
-        btnRow.addView(dyBtn, dLp);
 
         TextView okBtn = makePill(context, pal, "完成", 0xFFFFFFFF, pal.accent);
         okBtn.setOnClickListener(new View.OnClickListener() {

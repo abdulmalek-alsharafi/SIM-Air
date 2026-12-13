@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) LSPosed (LSPosed/AndroidHiddenApiBypass)
+ * Source: https://github.com/LSPosed/AndroidHiddenApiBypass
+ * SPDX-License-Identifier: Apache-2.0
+ * See LICENSE and NOTICE in the project root for full license text.
+ */
 package org.lsposed.hiddenapibypass;
 
 import java.lang.invoke.MethodHandleInfo;

@@ -1185,7 +1185,44 @@ public final class MainActivity extends Activity {
 
         card.addView(UiKit.makeHairline(this, pal, 62));
 
-        // 行 2：GitHub 开源仓库 (NRFR Pro)
+        // 行 2：原开源项目与原作者标识 (Ackites/Nrfr · Antkites)
+        LinearLayout origRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                openExternalUrl(AppMeta.ORIG_REPO_URL);
+            }
+        });
+        origRow.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                copyTextWithBanner("已复制原项目链接", AppMeta.ORIG_REPO_URL, "Ackites/Nrfr GitHub");
+                return true;
+            }
+        });
+        FrameLayout origBadge = AppleIcons.squircleBadge(this, 0xFF7B2FF7,
+                AppleIcons.Kind.SHIELD, 0xFFFFFFFF, 34, 9);
+        LinearLayout.LayoutParams orLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        orLp.rightMargin = dp(13);
+        origRow.addView(origBadge, orLp);
+
+        LinearLayout origTexts = makeRowTextPair(
+                "原项目 · " + AppMeta.ORIG_REPO_NAME,
+                "原作者 " + AppMeta.ORIG_AUTHOR + " · 非官方衍生重构（Apache-2.0）");
+        origRow.addView(origTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView origTag = new TextView(this);
+        origTag.setText("原作者");
+        origTag.setTextSize(13f);
+        origTag.setTextColor(pal.accentText);
+        origTag.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        origRow.addView(origTag);
+        origRow.addView(makeChevronRight());
+        card.addView(origRow);
+
+        card.addView(UiKit.makeHairline(this, pal, 62));
+
+        // 行 3：本衍生版开源仓库 (NRFR Pro)
         LinearLayout repoRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1206,7 +1243,7 @@ public final class MainActivity extends Activity {
         rpLp.rightMargin = dp(13);
         repoRow.addView(repoBadge, rpLp);
 
-        LinearLayout repoTexts = makeRowTextPair("开源仓库 · " + AppMeta.GITHUB_REPO_NAME, AppMeta.GITHUB_REPO_SHORT);
+        LinearLayout repoTexts = makeRowTextPair("衍生仓库 · " + AppMeta.GITHUB_REPO_NAME, AppMeta.GITHUB_REPO_SHORT);
         repoRow.addView(repoTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView openTag = new TextView(this);
@@ -1220,13 +1257,13 @@ public final class MainActivity extends Activity {
 
         card.addView(UiKit.makeHairline(this, pal, 62));
 
-        // 行 3：作者抖音号 (KeYanken)
+        // 行 4：二开维护者抖音号 (KeYanken)
         LinearLayout douyinRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 copyTextWithBanner("已复制抖音号 " + AppMeta.DOUYIN_ID,
-                        "打开抖音搜索「" + AppMeta.DOUYIN_ID + "」即可找到作者", "Douyin ID", AppMeta.DOUYIN_ID);
+                        "打开抖音搜索「" + AppMeta.DOUYIN_ID + "」即可找到二开维护者", "Douyin ID", AppMeta.DOUYIN_ID);
             }
         });
         FrameLayout dyBadge = AppleIcons.squircleBadge(this, 0xFF161823,
@@ -1235,7 +1272,7 @@ public final class MainActivity extends Activity {
         dyLp.rightMargin = dp(13);
         douyinRow.addView(dyBadge, dyLp);
 
-        LinearLayout dyTexts = makeRowTextPair("作者抖音", "点击一键复制抖音号");
+        LinearLayout dyTexts = makeRowTextPair("二开作者抖音", "NRFR PRO 维护者 · 点击一键复制");
         douyinRow.addView(dyTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView dyVal = new TextView(this);
@@ -1249,7 +1286,7 @@ public final class MainActivity extends Activity {
 
         card.addView(UiKit.makeHairline(this, pal, 62));
 
-        // 行 4：关于 NRFR PRO
+        // 行 5：关于 NRFR PRO 与开源许可
         LinearLayout aboutRow = makeGroupedRow(0f, pal.cardRadiusDp, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1263,12 +1300,25 @@ public final class MainActivity extends Activity {
         ibLp.rightMargin = dp(13);
         aboutRow.addView(infoBadge, ibLp);
 
-        LinearLayout aboutTexts = makeRowTextPair("关于 " + AppMeta.APP_NAME, "v" + AppMeta.VERSION_NAME + " · " + AppMeta.PACKAGE_NAME);
+        LinearLayout aboutTexts = makeRowTextPair(
+                "关于 " + AppMeta.APP_NAME + " 与开源许可",
+                "v" + AppMeta.VERSION_NAME + " · " + AppMeta.LICENSE_NAME + " · " + AppMeta.PACKAGE_NAME);
         aboutRow.addView(aboutTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         aboutRow.addView(makeChevronRight());
         card.addView(aboutRow);
 
         parent.addView(card);
+
+        // 底部原作者与开源协议脚注（iOS Section Footer）
+        TextView attributionFooter = new TextView(this);
+        attributionFooter.setText("非官方社区衍生版 · 致敬原作者 " + AppMeta.ORIG_AUTHOR
+                + "（" + AppMeta.ORIG_REPO_NAME + "）· 遵循 " + AppMeta.LICENSE_NAME + " 开源协议");
+        attributionFooter.setTextSize(11.5f);
+        attributionFooter.setTextColor(pal.textHint);
+        attributionFooter.setLineSpacing(dp(2.5f), 1f);
+        attributionFooter.setPadding(dp(12), dp(8), dp(12), dp(2));
+        parent.addView(attributionFooter);
+
         updateUpdateRow();
     }
 

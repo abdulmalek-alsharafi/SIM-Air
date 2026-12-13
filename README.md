@@ -5,15 +5,17 @@
 
 [![Android](https://img.shields.io/badge/Android-8.0%20~%2017%20(API%2026--37%2B)-34C759?style=flat-square&logo=android&logoColor=white)](https://github.com/ken-0819/NRFR-Pro/releases)
 [![Release](https://img.shields.io/badge/Release-v2.4.6-007AFF?style=flat-square)](https://github.com/ken-0819/NRFR-Pro/releases/tag/v2.4.6)
+[![License](https://img.shields.io/badge/License-Apache--2.0-FF9500?style=flat-square)](LICENSE)
 [![Dual Engine](https://img.shields.io/badge/Engine-Root%20%2B%20Shizuku%20双引擎-5856D6?style=flat-square)](https://github.com/RikkaApps/Shizuku)
-[![Original](https://img.shields.io/badge/Original-Ackites%2FNrfr-1D1D1F?style=flat-square&logo=github)](https://github.com/Ackites/Nrfr)
+[![Original](https://img.shields.io/badge/Original%20Author-Antkites%20(Ackites%2FNrfr)-1D1D1F?style=flat-square&logo=github)](https://github.com/Ackites/Nrfr)
 
-> ### 原项目声明与致敬
-> 本项目 **NRFR PRO** 基于原作者 **Antkites** 开源的 **[Ackites/Nrfr](https://github.com/Ackites/Nrfr)** 思想进行独立重构与深度增强：
-> - **原作者**：Antkites（GitHub 主页：https://github.com/Ackites ）
-> - **原项目仓库**：https://github.com/Ackites/Nrfr （原包名：`com.github.nrfr`）
-> - **本仓库（NRFR PRO）**：https://github.com/ken-0819/NRFR-Pro （独立包名：`com.github.nrfr.pro`，可与原版共存）
-> - **二次开发作者抖音号**：`KeYanken`
+> ### ⚠️ 原作者标识与非官方衍生声明
+> 本项目 **NRFR PRO** 是基于原作者 **Antkites（`@Ackites`）** 开源项目 **[Ackites/Nrfr](https://github.com/Ackites/Nrfr)**（遵循 [Apache License 2.0](LICENSE)）的**非官方社区衍生与深度重构版本**，与原作者无官方隶属或背书关系：
+> - **原项目作者**：**Antkites**（GitHub：[`@Ackites`](https://github.com/Ackites) · X：[`@actkites`](https://x.com/actkites)）
+> - **原开源仓库**：[https://github.com/Ackites/Nrfr](https://github.com/Ackites/Nrfr)（原包名：`com.github.nrfr`，许可证：`Apache-2.0`）
+> - **继承与修改说明**：沿用了原项目的免 Root `CarrierConfig` 修改核心思路与启动器图标资源；代码与界面采用纯原生 Java 独立重构（新增 Android 14–17 深度适配、Root + Shizuku 双引擎、四层掩埋、自动恢复引擎与 Apple HIG 自适应 UI，完整变更与第三方许可清单详见 [NOTICE](NOTICE)）
+> - **本衍生仓库（NRFR PRO）**：[https://github.com/ken-0819/NRFR-Pro](https://github.com/ken-0819/NRFR-Pro)（独立包名：`com.github.nrfr.pro`，可与原版共存）
+> - **二次开发维护者抖音号**：`KeYanken`
 
 ---
 
@@ -86,9 +88,13 @@ bash build.sh
 
 ---
 
-## 致谢与版权声明
+## 开源许可、原作者标识与第三方致谢
 
-- **原项目作者**：Antkites — https://github.com/Ackites
-- **原开源仓库**：[Ackites/Nrfr](https://github.com/Ackites/Nrfr) — 感谢原作者开创性的免 Root `CarrierConfig` SIM 修改思路！
-- **提权框架**：[RikkaApps/Shizuku](https://github.com/RikkaApps/Shizuku) & [LSPosed/AndroidHiddenApiBypass](https://github.com/LSPosed/AndroidHiddenApiBypass)
-- **NRFR PRO 维护与反馈**：GitHub Issues 或抖音搜索 **`KeYanken`**
+本项目沿用与原项目一致的 **[Apache License 2.0](LICENSE)** 开源发布，完整归属声明与内嵌第三方库许可原文见 **[NOTICE](NOTICE)**：
+
+- **原开源项目（原作者）**：**Antkites**（GitHub [`@Ackites`](https://github.com/Ackites) / X [`@actkites`](https://x.com/actkites)）— **[Ackites/Nrfr](https://github.com/Ackites/Nrfr)**（Apache License 2.0）。感谢原作者开创性的免 Root `CarrierConfig` SIM 国家码修改方案！
+- **非官方衍生说明**：NRFR PRO 为社区独立重构的**非官方衍生版**，不代表原作者立场；如原作者对名称或图标有任何调整建议，欢迎随时通过 GitHub Issue 联系配合处理。
+- **内嵌开源组件**：
+  - [RikkaApps/Shizuku-API](https://github.com/RikkaApps/Shizuku-API)（Copyright (c) 2021 RikkaW，**MIT License**）
+  - [LSPosed/AndroidHiddenApiBypass](https://github.com/LSPosed/AndroidHiddenApiBypass)（**Apache License 2.0**）
+- **NRFR PRO 二次开发维护与反馈**：GitHub Issues 或抖音搜索 **`KeYanken`**
