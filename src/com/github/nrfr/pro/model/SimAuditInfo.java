@@ -94,9 +94,38 @@ public final class SimAuditInfo {
         if (name == null || name.isEmpty()) return false;
         String low = name.toLowerCase(Locale.ROOT);
         return low.contains("china") || low.contains("cmcc") || low.contains("cucc") || low.contains("ctcc")
+                || low.contains("broadnet") || low.equals("cbn")
                 || name.contains("中国") || name.contains("中國") || name.contains("移动") || name.contains("移動")
                 || name.contains("联通") || name.contains("聯通") || name.contains("电信") || name.contains("電信")
                 || name.contains("广电") || name.contains("廣電");
+    }
+
+    /** 是否为中国广电 SIM / 基站（MCC+MNC 46015 或运营商名含广电 / Broadnet / CBN） */
+    public static boolean isBroadnetMccMnc(String op) {
+        if (op == null) return false;
+        String s = op.trim();
+        return s.startsWith("46015") || s.equals("46051");
+    }
+
+    public static boolean isBroadnetName(String name) {
+        if (name == null || name.isEmpty()) return false;
+        String low = name.toLowerCase(Locale.ROOT);
+        return name.contains("广电") || name.contains("廣電")
+                || low.contains("broadnet")
+                || low.equals("cbn")
+                || low.contains("cbn ")
+                || low.contains(" cbn")
+                || low.contains("china broadnet");
+    }
+
+    public boolean isChinaBroadnet() {
+        return isBroadnetMccMnc(simOperator)
+                || isBroadnetMccMnc(networkOperator)
+                || isBroadnetName(simOperatorName)
+                || isBroadnetName(networkOperatorName)
+                || isBroadnetName(subDisplayName)
+                || isBroadnetName(subCarrierName)
+                || isBroadnetName(simCarrierIdName);
     }
 
     /**

@@ -4,7 +4,7 @@
 > 同时向下兼容至 Android 8.0（API 26），内置 **Apple HIG 液态玻璃质感 × 全品牌 Android 系统自动识别适配 UI**
 
 [![Android](https://img.shields.io/badge/Android-8.0%20~%2017%20(API%2026--37%2B)-34C759?style=flat-square&logo=android&logoColor=white)](https://github.com/ken-0819/NRFR-Pro/releases)
-[![Release](https://img.shields.io/badge/Release-v2.4.6-007AFF?style=flat-square)](https://github.com/ken-0819/NRFR-Pro/releases/tag/v2.4.6)
+[![Release](https://img.shields.io/badge/Release-v2.5.1-007AFF?style=flat-square)](https://github.com/ken-0819/NRFR-Pro/releases/tag/v2.5.1)
 [![License](https://img.shields.io/badge/License-Apache--2.0-FF9500?style=flat-square)](LICENSE)
 [![Dual Engine](https://img.shields.io/badge/Engine-Root%20%2B%20Shizuku%20双引擎-5856D6?style=flat-square)](https://github.com/RikkaApps/Shizuku)
 [![Original](https://img.shields.io/badge/Original%20Author-Antkites%20(Ackites%2FNrfr)-1D1D1F?style=flat-square&logo=github)](https://github.com/Ackites/Nrfr)
@@ -84,7 +84,7 @@
 bash build.sh
 ```
 
-编译产物输出至 `dist/NRFR-PRO-2.4.6.apk`（首次运行自动在本地生成 `scripts/nrfr-v2.jks`，该密钥文件已被 `.gitignore` 严格忽略，不会提交到仓库）。
+编译产物输出至 `dist/NRFR-PRO-2.5.1.apk`（首次运行自动在本地生成 `scripts/nrfr-v2.jks`，该密钥文件已被 `.gitignore` 严格忽略，不会提交到仓库）。
 
 ---
 

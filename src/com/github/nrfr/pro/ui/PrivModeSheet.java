@@ -3,10 +3,15 @@ package com.github.nrfr.pro.ui;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.net.Uri;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -21,6 +26,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+import com.github.nrfr.pro.core.AppMeta;
 import com.github.nrfr.pro.core.OriginBackupStore;
 import com.github.nrfr.pro.priv.PrivClient;
 import com.github.nrfr.pro.priv.PrivMode;
@@ -181,7 +188,9 @@ public final class PrivModeSheet {
             rootText = status.rootLabel.isEmpty() ? "已授权 (UID 0)" : ("已授权 · " + status.rootLabel);
             rootColor = pal.ok;
         } else if (status.suBinaryPresent) {
-            rootText = "检测到 su 环境（未授权）";
+            rootText = status.rootLabel.isEmpty()
+                    ? "检测到 Root 环境（未授权）"
+                    : ("检测到 " + status.rootLabel + "（待授权）");
             rootColor = pal.warn;
         } else {
             rootText = "未检测到 Root";
@@ -287,12 +296,104 @@ public final class PrivModeSheet {
         body.addView(modeCard);
 
         TextView noteTv = new TextView(context);
-        noteTv.setText("原生 Root 模式兼容 Magisk / KernelSU / APatch：通过独立 UID 0 特权进程直连系统 Telephony 服务，无需安装或启动 Shizuku，同样免重启零闪退，且手机重启后可零依赖全自动恢复配置。");
+        noteTv.setText("原生 Root 兼容 Magisk / Kitsune / KernelSU / SukiSU / APatch：使用 KernelSU 或 APatch 请先在管理器「超级用户」中手动勾选 NRFR PRO；使用 Magisk 请勿将本应用加入排除列表（DenyList）。");
         noteTv.setTextSize(12f);
         noteTv.setTextColor(pal.textHint);
         noteTv.setLineSpacing(UiKit.dp(context, 2.5f), 1f);
         noteTv.setPadding(UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 14));
         body.addView(noteTv);
+
+        // 2.5 未检测到 Shizuku 权限时，展示 Shevery 仓库直达卡片
+        if (!status.shizukuGranted) {
+            LinearLayout sheveryCard = new LinearLayout(context);
+            sheveryCard.setOrientation(LinearLayout.HORIZONTAL);
+            sheveryCard.setGravity(Gravity.CENTER_VERTICAL);
+            sheveryCard.setPadding(UiKit.dp(context, 14), UiKit.dp(context, 12), UiKit.dp(context, 14), UiKit.dp(context, 12));
+            sheveryCard.setBackground(UiKit.rippleRoundRect(
+                    context,
+                    pal.surface,
+                    pal.ripple,
+                    pal.cardRadiusDp,
+                    UiKit.withAlpha(0xFF5856D6, pal.dark ? 0x66 : 0x38),
+                    0.85f));
+
+            FrameLayout shBadge = AppleIcons.squircleBadge(context, 0xFF5856D6, AppleIcons.Kind.REPO_LINK, 0xFFFFFFFF, 34, 9.5f);
+            LinearLayout.LayoutParams shbLp = new LinearLayout.LayoutParams(UiKit.dp(context, 34), UiKit.dp(context, 34));
+            shbLp.rightMargin = UiKit.dp(context, 12);
+            sheveryCard.addView(shBadge, shbLp);
+
+            LinearLayout shTexts = new LinearLayout(context);
+            shTexts.setOrientation(LinearLayout.VERTICAL);
+
+            TextView shTitle = new TextView(context);
+            shTitle.setText("未检测到 Shizuku？下载 Shevery");
+            shTitle.setTextSize(14f);
+            shTitle.setSingleLine(true);
+            shTitle.setEllipsize(TextUtils.TruncateAt.END);
+            shTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            shTitle.setTextColor(pal.textPrimary);
+            shTexts.addView(shTitle);
+
+            TextView shSub = new TextView(context);
+            shSub.setText(AppMeta.SHEVERY_REPO_SHORT + " · Shizuku 增强分支");
+            shSub.setTextSize(11.8f);
+            shSub.setSingleLine(true);
+            shSub.setEllipsize(TextUtils.TruncateAt.END);
+            shSub.setTextColor(pal.textSecondary);
+            LinearLayout.LayoutParams shsLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            shsLp.topMargin = UiKit.dp(context, 2);
+            shTexts.addView(shSub, shsLp);
+            sheveryCard.addView(shTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView goPill = new TextView(context);
+            goPill.setText("仓库");
+            goPill.setTextSize(12f);
+            goPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            goPill.setTextColor(0xFF5856D6);
+            goPill.setPadding(UiKit.dp(context, 10), UiKit.dp(context, 4.5f), UiKit.dp(context, 10), UiKit.dp(context, 4.5f));
+            goPill.setBackground(UiKit.roundRect(context, UiKit.withAlpha(0xFF5856D6, pal.dark ? 0x33 : 0x18), 999, 0, 0));
+            LinearLayout.LayoutParams gpLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            gpLp.leftMargin = UiKit.dp(context, 8);
+            sheveryCard.addView(goPill, gpLp);
+
+            UiKit.attachPressBounce(sheveryCard, 0.97f);
+            sheveryCard.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    dismiss.run();
+                    try {
+                        Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(AppMeta.SHEVERY_REPO_URL));
+                        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        context.startActivity(it);
+                    } catch (Throwable ignored) {
+                        ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("Shevery GitHub", AppMeta.SHEVERY_REPO_URL));
+                            Toast.makeText(context, "已复制 Shevery 仓库链接", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                }
+            });
+            sheveryCard.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("Shevery GitHub", AppMeta.SHEVERY_REPO_URL));
+                        Toast.makeText(context, "已复制 Shevery 仓库链接：" + AppMeta.SHEVERY_REPO_URL, Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                }
+            });
+
+            LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            scLp.bottomMargin = UiKit.dp(context, 14);
+            body.addView(sheveryCard, scLp);
+        }
 
         // 3. 快捷操作按钮行
         LinearLayout btnRow = new LinearLayout(context);

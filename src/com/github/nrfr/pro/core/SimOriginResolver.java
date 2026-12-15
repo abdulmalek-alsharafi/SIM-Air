@@ -22,8 +22,9 @@ public final class SimOriginResolver {
     public static final class ResetTarget {
         public final String restoreOp;          // e.g. "46001"
         public final String restoreIso;         // lowercase 2-letter e.g. "cn"
-        public final String restoreName;        // e.g. "中国联通" / "China Unicom"
-        public final String restoreDisplayName; // empty string => let SubscriptionManagerService auto-reset
+        public final String restoreName;        // e.g. "小米移动" / "中国广电" / "中国联通"
+        public final String restorePnnName;     // e.g. original network / PNN display name
+        public final String restoreDisplayName; // exact original SIM display name (avoids AOSP reverting to "China Unicom")
         public final String iccid;              // optional physical ICCID (for Root orphan XML cleanup)
         public final String sourceHint;         // diagnostic hint of where origin came from
 
@@ -35,9 +36,22 @@ public final class SimOriginResolver {
                 String iccid,
                 String sourceHint
         ) {
+            this(restoreOp, restoreIso, restoreName, restoreName, restoreDisplayName, iccid, sourceHint);
+        }
+
+        public ResetTarget(
+                String restoreOp,
+                String restoreIso,
+                String restoreName,
+                String restorePnnName,
+                String restoreDisplayName,
+                String iccid,
+                String sourceHint
+        ) {
             this.restoreOp = safe(restoreOp);
             this.restoreIso = safe(restoreIso).toLowerCase(Locale.ROOT);
             this.restoreName = safe(restoreName);
+            this.restorePnnName = safe(restorePnnName).isEmpty() ? this.restoreName : safe(restorePnnName);
             this.restoreDisplayName = safe(restoreDisplayName);
             this.iccid = safe(iccid);
             this.sourceHint = safe(sourceHint);
@@ -216,6 +230,19 @@ public final class SimOriginResolver {
     }
 
     /**
+     * 判断是否为 AOSP / CarrierId 默认的英文四大运营商兜底名（如 China Unicom）。
+     * 当用户使用虚拟运营商（如小米移动、蜗牛移动等）或自定义卡槽名时，进入应用记录下的真实原名优先级高于此类通用英文名。
+     */
+    public static boolean isGenericEnglishCarrierName(String name) {
+        String low = safe(name).toLowerCase(Locale.ROOT);
+        if (low.isEmpty()) return false;
+        return low.equals("china unicom") || low.equals("chn-unicom") || low.equals("cucc")
+                || low.equals("china mobile") || low.equals("cmcc")
+                || low.equals("china telecom") || low.equals("ctcc")
+                || low.equals("china broadnet") || low.equals("cbn");
+    }
+
+    /**
      * 读取物理 SIM 卡在 SubscriptionInfo 中登记的原始 MCC+MNC（该值在 SIM_STATE_LOADED 时写入，
      * 不会被 CarrierConfig.overrideConfig 或 setCarrierTestOverride 污染）。
      */
@@ -247,6 +274,61 @@ public final class SimOriginResolver {
         } catch (Throwable ignored) {
             return "";
         }
+    }
+
+    /**
+     * 规范化 ICCID（去除空白与尾部填充字符 F/f），兼容 19 位与 20 位尾 F 两种 SIM 读法。
+     */
+    public static String normalizeIccid(String iccid) {
+        String s = safe(iccid);
+        if (s.isEmpty()) return "";
+        int end = s.length();
+        while (end > 0) {
+            char c = s.charAt(end - 1);
+            if (c == 'F' || c == 'f') {
+                end--;
+            } else {
+                break;
+            }
+        }
+        return s.substring(0, end);
+    }
+
+    /**
+     * 通过 IPhoneSubInfo 直读物理 SIM 的真实 ICCID（解决 Android 11–15 / ColorOS 15 下
+     * SubscriptionInfo.getIccId() 返回空串导致持久化 XML 清理跳过的问题）。
+     */
+    public static String queryRealIccid(int subId, IBinder rawIsubInfoBinder, String[] callingPackages) {
+        if (subId <= 0 || rawIsubInfoBinder == null) return "";
+        try {
+            Class<?> stub = Class.forName("com.android.internal.telephony.IPhoneSubInfo$Stub");
+            Object subInfoSvc = stub.getMethod("asInterface", IBinder.class).invoke(null, rawIsubInfoBinder);
+            if (subInfoSvc == null) return "";
+
+            String[] pkgs = (callingPackages != null && callingPackages.length > 0)
+                    ? callingPackages
+                    : new String[]{"com.android.shell", "root", "android", null};
+
+            for (String pkg : pkgs) {
+                try {
+                    Method m = subInfoSvc.getClass().getMethod(
+                            "getIccSerialNumberForSubscriber", int.class, String.class, String.class);
+                    Object r = m.invoke(subInfoSvc, subId, pkg, null);
+                    if (r instanceof String && ((String) r).trim().length() >= 10) {
+                        return ((String) r).trim();
+                    }
+                } catch (Throwable ignored) {}
+                try {
+                    Method m = subInfoSvc.getClass().getMethod(
+                            "getIccSerialNumberForSubscriber", int.class, String.class);
+                    Object r = m.invoke(subInfoSvc, subId, pkg);
+                    if (r instanceof String && ((String) r).trim().length() >= 10) {
+                        return ((String) r).trim();
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+        return "";
     }
 
     /**
@@ -306,10 +388,36 @@ public final class SimOriginResolver {
             String realImsi,
             SimAuditInfo before
     ) {
+        return resolveForReset(
+                backupOp, backupIso, backupName, backupDisplayName,
+                "", "", "",
+                lastIso, lastCarrier, lastMccMnc,
+                subInfo, realImsi, before
+        );
+    }
+
+    public static ResetTarget resolveForReset(
+            String backupOp,
+            String backupIso,
+            String backupName,
+            String backupDisplayName,
+            String backupSubCarrier,
+            String backupNetName,
+            String backupCidName,
+            String lastIso,
+            String lastCarrier,
+            String lastMccMnc,
+            SubscriptionInfo subInfo,
+            String realImsi,
+            SimAuditInfo before
+    ) {
         String bOp = safe(backupOp);
         String bIso = safe(backupIso).toLowerCase(Locale.ROOT);
         String bName = safe(backupName);
         String bDisp = safe(backupDisplayName);
+        String bSubCar = safe(backupSubCarrier);
+        String bNetName = safe(backupNetName);
+        String bCidName = safe(backupCidName);
         String lIso = safe(lastIso).toLowerCase(Locale.ROOT);
         String lCar = safe(lastCarrier);
         String lMcc = safe(lastMccMnc);
@@ -420,39 +528,79 @@ public final class SimOriginResolver {
         boolean backupTrusted = backupOpConsistent && backupIsoConsistent;
         boolean sameMccAsNet = restoreOp.length() >= 3 && beforeNetOp.length() >= 3
                 && restoreOp.substring(0, 3).equals(beforeNetOp.substring(0, 3));
+        // 3. 解析真实原始 SIM 运营商名称（严格优先保留进入应用时记录的非四大运营商/MVNO/自定义原名，绝不轻易退化为 China Unicom）
         String plmnFallbackName = fallbackCarrierNameForPlmn(restoreOp);
+        String cleanBName = isCleanOrigName(bName, backupTrusted, restoreIso, lCar, plmnFallbackName, hasRealImsi, bOp, imsi) ? bName : "";
+        String cleanBDisp = isCleanOrigName(bDisp, backupTrusted, restoreIso, lCar, plmnFallbackName, hasRealImsi, bOp, imsi) ? bDisp : "";
+        String cleanBSubCar = isCleanOrigName(bSubCar, backupTrusted, restoreIso, lCar, plmnFallbackName, hasRealImsi, bOp, imsi) ? bSubCar : "";
+        String cleanBNet = isCleanOrigName(bNetName, backupTrusted, restoreIso, lCar, plmnFallbackName, hasRealImsi, bOp, imsi) ? bNetName : "";
+        String cleanBCid = isCleanOrigName(bCidName, backupTrusted, restoreIso, lCar, plmnFallbackName, hasRealImsi, bOp, imsi) ? bCidName : "";
 
-        // 3. 解析真实原始 SIM 运营商名称
-        String restoreName = "";
-        boolean bNameUsable = backupTrusted && !bName.isEmpty()
-                && !("cn".equals(restoreIso) && looksLikeForeignCarrierForCn(bName))
-                && (lCar.isEmpty() || !bName.equalsIgnoreCase(lCar)
-                || (!plmnFallbackName.isEmpty() && bName.equalsIgnoreCase(plmnFallbackName)));
-        if (bNameUsable) {
-            restoreName = bName;
-        } else if (sameMccAsNet && !beforeNetName.isEmpty()
-                && !("cn".equals(restoreIso) && looksLikeForeignCarrierForCn(beforeNetName))
-                && (lCar.isEmpty() || !beforeNetName.equalsIgnoreCase(lCar))
-                && (beforeOverrideCar.isEmpty() || !beforeNetName.equalsIgnoreCase(beforeOverrideCar))) {
-            restoreName = beforeNetName;
-        } else {
-            restoreName = plmnFallbackName;
+        // 优先挑选最真实具体的原始名称（若某字段是通用英文 "China Unicom"，但卡槽/网络/Subscription 记录了真实非四大名称，优先后者）
+        String restoreName = pickBestRecordedName(cleanBName, cleanBSubCar, cleanBNet, cleanBDisp, cleanBCid);
+        if (restoreName.isEmpty()) {
+            if (sameMccAsNet && !beforeNetName.isEmpty()
+                    && !("cn".equals(restoreIso) && looksLikeForeignCarrierForCn(beforeNetName))
+                    && (lCar.isEmpty() || !beforeNetName.equalsIgnoreCase(lCar))
+                    && (beforeOverrideCar.isEmpty() || !beforeNetName.equalsIgnoreCase(beforeOverrideCar))) {
+                restoreName = beforeNetName;
+            } else {
+                restoreName = plmnFallbackName;
+            }
         }
 
-        // 4. 解析真实卡槽显示名（若旧备份受污染或缺失则返回 ""，由系统自动重置为真实运营商名）
-        String restoreDisplayName = "";
-        boolean bDispUsable = backupTrusted && !bDisp.isEmpty()
-                && !("cn".equals(restoreIso) && looksLikeForeignCarrierForCn(bDisp))
-                && (lCar.isEmpty() || !bDisp.equalsIgnoreCase(lCar)
-                || (hasRealImsi && isValidPlmn(bOp) && imsi.startsWith(bOp)));
-        if (bDispUsable) {
-            restoreDisplayName = bDisp;
+        // PNN 原始网络显示名：优先使用记录下的真实网络显示名，其次 restoreName
+        String restorePnnName = !cleanBNet.isEmpty() ? cleanBNet : restoreName;
+
+        // 4. 解析真实卡槽显示名：优先使用进入应用时记录的原始卡槽名 / 原始运营商名；
+        //    若所有原名缺失则用 restoreName 兜底，避免传空串 "" 导致系统回退成英文 "China Unicom"
+        String restoreDisplayName = pickBestRecordedName(cleanBDisp, cleanBSubCar, cleanBName, cleanBNet, cleanBCid);
+        if (restoreDisplayName.isEmpty()) {
+            restoreDisplayName = restoreName;
         }
 
         String hint = "op=" + (restoreOp.isEmpty() ? "—" : restoreOp + "[" + opSrc + "]")
                 + " iso=" + (restoreIso.isEmpty() ? "—" : restoreIso + "[" + isoSrc + "]")
                 + (backupTrusted ? "" : " (已拦截旧脏备份)");
-        return new ResetTarget(restoreOp, restoreIso, restoreName, restoreDisplayName, iccid, hint);
+        return new ResetTarget(restoreOp, restoreIso, restoreName, restorePnnName, restoreDisplayName, iccid, hint);
+    }
+
+    private static boolean isCleanOrigName(
+            String candidate,
+            boolean backupTrusted,
+            String restoreIso,
+            String lastCar,
+            String plmnFallbackName,
+            boolean hasRealImsi,
+            String bOp,
+            String imsi
+    ) {
+        if (!backupTrusted || candidate == null || candidate.isEmpty()) return false;
+        if ("cn".equals(restoreIso) && looksLikeForeignCarrierForCn(candidate)) return false;
+        if (!lastCar.isEmpty() && candidate.equalsIgnoreCase(lastCar)) {
+            // 仅当该名称本身就是此物理卡的已知运营商/确认一致时放行，否则视为伪装残留
+            boolean matchesPlmn = !plmnFallbackName.isEmpty() && candidate.equalsIgnoreCase(plmnFallbackName);
+            boolean matchesImsi = hasRealImsi && isValidPlmn(bOp) && imsi.startsWith(bOp);
+            return matchesPlmn || matchesImsi;
+        }
+        return true;
+    }
+
+    private static String pickBestRecordedName(String... candidates) {
+        if (candidates == null) return "";
+        // 第一轮：优先非通用英文名（保留中文名、MVNO 虚拟运营商名、自定义卡名）
+        for (String c : candidates) {
+            if (c != null && !c.isEmpty() && !isGenericEnglishCarrierName(c)) {
+                return c;
+            }
+        }
+        // 第二轮：若所有记录字段均为空或仅存英文通用名，则取首个非空项
+        for (String c : candidates) {
+            if (c != null && !c.isEmpty()) {
+                return c;
+            }
+        }
+        return "";
     }
 
     /**
@@ -474,15 +622,35 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 仅在极端场景（历史残留的持久化覆盖因系统禁止 persistent=true 无法删除）下使用的
-     * 运行时对冲覆盖包（mOverrideConfigs 优先级高于 mPersistentOverrideConfigs），
-     * 确保所有伪装键被中和，国家码与运营商显示回归真实状态。
+     * 两阶段运行时对冲 · 阶段 1（回写驱动包）：
+     * 当系统阻止 persistent=true 导致 mPersistentOverrideConfigs 滞留内存时，先以更高优先级的
+     * mOverrideConfigs(persistent=false) 强制清空所有伪装键，并同步驱动 UiccProfile 将
+     * gsm.sim.operator.iso-country 与 gsm.sim.operator.alpha 写回真实原值。
      */
-    public static PersistableBundle buildNeutralizePersistentConfig(String restoreIso, String restoreName) {
+    public static PersistableBundle buildNeutralizeWritebackConfig(String restoreIso, String restoreName) {
+        PersistableBundle pb = buildCleanNeutralizeConfig();
+        if (isValidIso(restoreIso)) {
+            pb.putString("sim_country_iso_override_string", restoreIso.toLowerCase(Locale.ROOT));
+        }
+        String name = safe(restoreName);
+        if (!name.isEmpty()) {
+            pb.putBoolean("carrier_name_override_bool", true);
+            pb.putString("carrier_name_string", name);
+        }
+        return pb;
+    }
+
+    /**
+     * 两阶段运行时对冲 · 阶段 2（纯净默认值对冲包）：
+     * 在阶段 1 已将系统属性写回真实原值后，用 AOSP 默认空值（sim_country_iso_override_string=""、
+     * carrier_name_override_bool=false）覆盖掉底层滞留的 mPersistentOverrideConfigs，
+     * 使 CarrierConfigManager.getConfigForSubId() 与 UiccProfile 均回归纯净未覆写状态。
+     */
+    public static PersistableBundle buildCleanNeutralizeConfig() {
         PersistableBundle pb = new PersistableBundle();
-        pb.putString("sim_country_iso_override_string", isValidIso(restoreIso) ? restoreIso.toLowerCase(Locale.ROOT) : "");
+        pb.putString("sim_country_iso_override_string", "");
         pb.putBoolean("carrier_name_override_bool", false);
-        pb.putString("carrier_name_string", restoreName == null ? "" : restoreName.trim());
+        pb.putString("carrier_name_string", "");
         pb.putBoolean("carrier_name_plmn_override_bool", false);
         pb.putBoolean("enable_carrier_display_name_resolver_bool", false);
         pb.putInt("spn_display_condition_override_int", -1);
@@ -499,6 +667,68 @@ public final class SimOriginResolver {
         pb.putStringArray("non_roaming_operator_string_array", new String[0]);
         pb.putStringArray("gsm_nonroaming_networks_string_array", new String[0]);
         return pb;
+    }
+
+    /**
+     * 兼容旧入口：返回含原值 ISO 的运行时对冲包（在纯净空值被个别 OEM 回弹时作为兜底）。
+     */
+    public static PersistableBundle buildNeutralizePersistentConfig(String restoreIso, String restoreName) {
+        PersistableBundle pb = buildCleanNeutralizeConfig();
+        pb.putString("sim_country_iso_override_string", isValidIso(restoreIso) ? restoreIso.toLowerCase(Locale.ROOT) : "");
+        pb.putString("carrier_name_string", safe(restoreName));
+        return pb;
+    }
+
+    /**
+     * 检测 CarrierConfig 中是否仍残留伪装键（包括 ISO、运营商名、PLMN/PNN 覆盖与防漫游键）。
+     */
+    public static boolean hasSpoofedCarrierConfig(PersistableBundle cfg, String restoreIso, String restoreName) {
+        if (cfg == null) return false;
+        String ovIso = safe(cfg.getString("sim_country_iso_override_string"));
+        if (!ovIso.isEmpty() && (restoreIso == null || restoreIso.isEmpty() || !ovIso.equalsIgnoreCase(restoreIso))) {
+            return true;
+        }
+        if (cfg.getBoolean("carrier_name_override_bool", false)) {
+            String ovCar = safe(cfg.getString("carrier_name_string"));
+            if (!ovCar.isEmpty() && (restoreName == null || restoreName.isEmpty() || !ovCar.equalsIgnoreCase(restoreName))) {
+                return true;
+            }
+        }
+        if (cfg.getBoolean("carrier_name_plmn_override_bool", false)) {
+            return true;
+        }
+        String[] pnn = cfg.getStringArray("pnn_override_string_array");
+        if (pnn != null && pnn.length > 0) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 判断当前回读的 SIM 运营商名称是否仍滞留在伪装名（如国内卡仍显示 NTT docomo）。
+     */
+    public static boolean isStuckSpoofedSimName(
+            String currentSimName,
+            String restoreIso,
+            String restoreName,
+            String beforeOverrideCar,
+            String lastCarrier
+    ) {
+        String cur = safe(currentSimName);
+        if (cur.isEmpty()) return false;
+        if (!safe(restoreName).isEmpty() && cur.equalsIgnoreCase(safe(restoreName))) {
+            return false;
+        }
+        if ("cn".equalsIgnoreCase(safe(restoreIso)) && looksLikeForeignCarrierForCn(cur)) {
+            return true;
+        }
+        if (!safe(beforeOverrideCar).isEmpty() && cur.equalsIgnoreCase(safe(beforeOverrideCar))) {
+            return true;
+        }
+        if (!safe(lastCarrier).isEmpty() && cur.equalsIgnoreCase(safe(lastCarrier))) {
+            return true;
+        }
+        return false;
     }
 
     public static boolean isValidPlmn(String plmn) {

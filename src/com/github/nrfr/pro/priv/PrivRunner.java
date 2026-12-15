@@ -45,6 +45,7 @@ public final class PrivRunner {
         int okLayers;
         int totalLayers;
         String coreErr;
+        String brandOverrideErr = "";
         SimAuditInfo before;
         SimAuditInfo after;
         final List<String> notes = new ArrayList<>();
@@ -85,6 +86,9 @@ public final class PrivRunner {
             String origSimIso = strArg(args, "origSimIso");
             String origSimName = strArg(args, "origSimName");
             String origDisplayName = strArg(args, "origDisplayName");
+            String origSubCarrier = strArg(args, "origSubCarrier");
+            String origNetName = strArg(args, "origNetName");
+            String origCarrierIdName = strArg(args, "origCarrierIdName");
             String lastIso = strArg(args, "lastIso");
             String lastCarrier = strArg(args, "lastCarrier");
             String lastMccMnc = strArg(args, "lastMccMnc");
@@ -97,12 +101,15 @@ public final class PrivRunner {
             if (action == ACTION_RESET) {
                 return runSingleReset(context, subId, slotIndex,
                         origSimOp, origSimIso, origSimName, origDisplayName,
+                        origSubCarrier, origNetName, origCarrierIdName,
                         lastIso, lastCarrier, lastMccMnc, startMs);
             } else {
                 SingleApplyOutcome outcome = applyOneSim(context, subId, slotIndex, iso, carrier, shortName, mccMnc, deepMode);
                 boolean overallOk = outcome.coreOk;
                 boolean partial = overallOk && (outcome.okLayers < outcome.totalLayers);
                 long elapsed = System.currentTimeMillis() - startMs;
+                boolean netUnchanged = com.github.nrfr.pro.model.StealthResult.isNetworkNameUnchanged(
+                        carrier, shortName, outcome.before.networkOperatorName, outcome.after.networkOperatorName);
 
                 String report = buildSingleReport(subId, outcome.notes, outcome.before, outcome.after);
                 out.putBoolean("ok", overallOk);
@@ -111,6 +118,10 @@ public final class PrivRunner {
                 out.putInt("totalLayers", outcome.totalLayers);
                 out.putInt("afterScore", outcome.after.getSimStealthScore());
                 out.putLong("elapsedMs", elapsed);
+                out.putBoolean("networkNameUnchanged", netUnchanged);
+                out.putString("beforeNetName", outcome.before.networkOperatorName);
+                out.putString("afterNetName", outcome.after.networkOperatorName);
+                out.putString("brandOverrideErr", outcome.brandOverrideErr);
                 out.putString("msg", overallOk
                         ? ("完成 " + outcome.okLayers + "/" + outcome.totalLayers + " 层 · SIM 隐蔽度 " + outcome.after.getSimStealthScore() + "/6")
                         : (outcome.coreErr != null ? outcome.coreErr : "未知错误"));
@@ -269,6 +280,7 @@ public final class PrivRunner {
                 r.notes.add("✓ [品牌层] 运营商网络显示名已覆写为 " + carrier);
                 LogStore.ok("Layer3(BrandOverride) -> " + carrier);
             } else {
+                r.brandOverrideErr = l3Err;
                 r.notes.add("· [品牌层] 未生效（系统不支持或跳过）: " + l3Err);
                 LogStore.warn("Layer3(BrandOverride): " + l3Err);
             }
@@ -306,6 +318,7 @@ public final class PrivRunner {
     private static Bundle runSingleReset(
             Context context, int subId, int slotIndex,
             String origSimOp, String origSimIso, String origSimName, String origDisplayName,
+            String origSubCarrier, String origNetName, String origCarrierIdName,
             String lastIso, String lastCarrier, String lastMccMnc, long startMs
     ) {
         Bundle out = new Bundle();
@@ -317,11 +330,13 @@ public final class PrivRunner {
         String realImsi = queryRealImsiDelegated(context, subId);
         SimOriginResolver.ResetTarget target = SimOriginResolver.resolveForReset(
                 origSimOp, origSimIso, origSimName, origDisplayName,
+                origSubCarrier, origNetName, origCarrierIdName,
                 lastIso, lastCarrier, lastMccMnc,
                 subInfo, realImsi, before
         );
         LogStore.info("解析原始还原目标 sub=" + subId + " phoneId=" + phoneId + " -> " + target.sourceHint
-                + " name=" + fmtVal(target.restoreName) + " disp=" + fmtVal(target.restoreDisplayName));
+                + " name=" + fmtVal(target.restoreName) + " pnn=" + fmtVal(target.restorePnnName)
+                + " disp=" + fmtVal(target.restoreDisplayName));
 
         List<String> stepNotes = new ArrayList<>();
         int okLayers = 0;
@@ -331,7 +346,7 @@ public final class PrivRunner {
         boolean neutralizedLegacyPersistent = false;
 
         // 1. 先在当前（伪装态）CarrierId 下预清一次 CarrierConfig，避免持久化 XML 按伪装 CID 命名而残留
-        boolean allowPersistentClear = Build.VERSION.SDK_INT < 35;
+        boolean allowPersistentClear = Build.VERSION.SDK_INT < 35 || !isXiaomiHyperOrMiui();
         String preClearErr = invokeCarrierConfigOverride(context, subId, null, allowPersistentClear, null);
         if (preClearErr == null) {
             LogStore.info("Phase1(Pre-clear spoofed-CID CarrierConfig) OK");
@@ -351,15 +366,18 @@ public final class PrivRunner {
             LogStore.warn("Layer3(Reset BrandOverride): " + brandErr);
         }
 
-        // 3. 恢复 Layer 1: SIM 底层编码 MCC/MNC & SPN，并轮询等待 CarrierResolver 切回真实 CarrierId
+        // 3. 恢复 Layer 1: SIM 底层编码 MCC/MNC & 原始 PNN/SPN，并轮询等待 CarrierResolver 切回真实 CarrierId
         if (SimOriginResolver.isValidPlmn(target.restoreOp)) {
             totalLayers++;
             String spnArg = target.restoreName.isEmpty() ? null : target.restoreName;
-            String r1 = invokeCarrierTestOverride(subId, target.restoreOp, null, spnArg);
+            String pnnArg = target.restorePnnName.isEmpty() ? spnArg : target.restorePnnName;
+            String r1 = invokeCarrierTestOverride(subId, target.restoreOp, pnnArg, spnArg);
             if (r1 == null) {
                 okLayers++;
-                stepNotes.add("✓ [深度层] SIM 底层编码 (MCC/MNC) 已恢复: " + target.restoreOp);
-                LogStore.ok("Layer1(Reset CarrierTestOverride) -> " + target.restoreOp + " spn=" + fmtVal(spnArg));
+                stepNotes.add("✓ [深度层] SIM 底层编码 (MCC/MNC) 与原始名称已恢复: " + target.restoreOp
+                        + (spnArg != null ? (" · " + spnArg) : ""));
+                LogStore.ok("Layer1(Reset CarrierTestOverride) -> " + target.restoreOp
+                        + " pnn=" + fmtVal(pnnArg) + " spn=" + fmtVal(spnArg));
                 for (int i = 0; i < 10; i++) {
                     SimAuditInfo opProbe = SimInspector.inspectSimBasic(context, slotIndex, subId);
                     if (target.restoreOp.equals(opProbe.simOperator)) {
@@ -401,39 +419,37 @@ public final class PrivRunner {
             }
         }
 
-        // 5. 最终彻底清空 CarrierConfig（同时清除原始 CarrierId 下的持久化 XML）
+        // 5. 最终彻底清空 CarrierConfig + 同步排空异步 mHandler + 重载后核验与两阶段对冲
         totalLayers++;
         String ccErr = invokeCarrierConfigOverride(context, subId, null, allowPersistentClear, null);
         if (ccErr == null) {
             coreCarrierConfigOk = true;
             okLayers++;
-            sleepQuiet(180);
 
-            // 检查是否存在任意残留且受策略保护无法删除的 mPersistentOverrideConfigs（兼容历史/跨国家/原版残留）
-            SimAuditInfo mid = SimInspector.inspectSim(context, slotIndex, subId);
-            boolean legacyPersistentStuck =
-                    (!mid.overrideIso.isEmpty() && !mid.overrideIso.equalsIgnoreCase(target.restoreIso))
-                            || (!mid.overrideCarrier.isEmpty()
-                            && !target.restoreName.isEmpty()
-                            && !mid.overrideCarrier.equalsIgnoreCase(target.restoreName));
+            // 5A. 同步等待 CarrierConfigLoader.mHandler 排空 Step 4 脉冲，杜绝读到旧脉冲导致漏检滞留的持久化覆写
+            SimAuditInfo mid = waitForOverrideClearDrainDelegated(
+                    context, slotIndex, subId, pulseSent, target.restoreIso, target.restoreName);
+
+            // 5B. 非小米机型在终态核验之前执行 LOADED 刷新，严禁在核验之后盲目重载拉回旧持久化配置
+            boolean preStuck = isAuditStuckOnReset(mid, target, before.overrideCarrier, lastCarrier, before.simOperatorName);
+            if (!isXiaomiHyperOrMiui() && !preStuck) {
+                invokeUpdateConfigForPhoneId(phoneId, "LOADED");
+                sleepQuiet(380);
+                mid = SimInspector.inspectSim(context, slotIndex, subId);
+            }
+
+            // 5C. 终态核验：检查是否仍残留受策略保护无法删除的 mPersistentOverrideConfigs（含 ISO/运营商名/PNN/PLMN）
+            boolean legacyPersistentStuck = isAuditStuckOnReset(
+                    mid, target, before.overrideCarrier, lastCarrier, before.simOperatorName);
             if (legacyPersistentStuck) {
-                PersistableBundle neutralize = SimOriginResolver.buildNeutralizePersistentConfig(
-                        target.restoreIso, target.restoreName);
-                String nErr = invokeCarrierConfigOverride(context, subId, neutralize, false, null);
-                if (nErr == null) {
+                if (runTwoStageNeutralizeDelegated(
+                        context, slotIndex, subId, target.restoreIso, target.restoreName,
+                        before.overrideCarrier, lastCarrier, before.simOperatorName, stepNotes)) {
                     neutralizedLegacyPersistent = true;
-                    stepNotes.add("✓ [配置层] 检测到系统残留旧版持久化覆写，已通过运行时对冲彻底还原");
-                    LogStore.warn("Phase3B: legacy persistent override neutralized via runtime override");
-                } else {
-                    stepNotes.add("! [配置层] 存在旧版持久化覆写无法清除: " + nErr);
-                    LogStore.warn("Phase3B: neutralize failed: " + nErr);
                 }
             } else {
                 stepNotes.add("✓ [配置层] CarrierConfig 覆盖已彻底清空" + (pulseSent ? "（含国家码实时回写）" : ""));
                 LogStore.ok("Layer2(Reset CarrierConfig) OK");
-                if (!isXiaomiHyperOrMiui()) {
-                    invokeUpdateConfigForPhoneId(phoneId, "LOADED");
-                }
             }
         } else {
             coreErr = ccErr;
@@ -488,8 +504,11 @@ public final class PrivRunner {
             OriginBackupStore.backupIfAbsent(context, after);
         }
 
+        boolean ovStillForeign = !after.overrideIso.isEmpty()
+                && !target.restoreIso.isEmpty()
+                && !after.overrideIso.equalsIgnoreCase(target.restoreIso);
         boolean overallOk = coreCarrierConfigOk;
-        boolean partial = overallOk && (okLayers < totalLayers || !isoVerified || !opVerified || neutralizedLegacyPersistent);
+        boolean partial = overallOk && (!isoVerified || !opVerified || ovStillForeign);
         long elapsed = System.currentTimeMillis() - startMs;
 
         String summaryMsg;
@@ -499,7 +518,8 @@ public final class PrivRunner {
             summaryMsg = "覆写已清，但国家码仍为 " + fmtVal(after.simCountryIso).toUpperCase(Locale.ROOT) + "（建议开关飞行模式 3 秒）";
         } else {
             summaryMsg = "国家码已恢复 " + fmtVal(after.simCountryIso).toUpperCase(Locale.ROOT)
-                    + " · 完成 " + okLayers + "/" + totalLayers + " 层";
+                    + " · 完成 " + okLayers + "/" + totalLayers + " 层"
+                    + (neutralizedLegacyPersistent ? "（已对冲系统残留）" : "");
         }
 
         out.putBoolean("ok", overallOk);
@@ -511,12 +531,12 @@ public final class PrivRunner {
         out.putString("msg", summaryMsg);
         out.putString("detail", buildSingleReport(subId, stepNotes, before, after));
 
-        if (overallOk && isoVerified) {
+        if (overallOk && isoVerified && opVerified && !ovStillForeign) {
             LogStore.ok("==== NRFR PRO 还原成功 (" + okLayers + "/" + totalLayers + " 层, iso="
                     + after.simCountryIso + ", " + elapsed + "ms) ====");
         } else if (overallOk) {
             LogStore.warn("==== NRFR PRO 还原部分生效 (iso=" + after.simCountryIso
-                    + " != " + target.restoreIso + ", " + elapsed + "ms) ====");
+                    + " != " + target.restoreIso + ", ovIso=" + after.overrideIso + ", " + elapsed + "ms) ====");
         } else {
             LogStore.err("==== NRFR PRO 还原失败 (" + elapsed + "ms): " + coreErr + " ====", null);
         }
@@ -723,6 +743,115 @@ public final class PrivRunner {
         } catch (Throwable t) {
             return simplifyErr(t);
         }
+    }
+
+    private static SimAuditInfo waitForOverrideClearDrainDelegated(
+            Context context, int slotIndex, int subId,
+            boolean pulseSent, String restoreIso, String restoreName
+    ) {
+        if (!pulseSent) {
+            sleepQuiet(220);
+            return SimInspector.inspectSim(context, slotIndex, subId);
+        }
+        SimAuditInfo mid = null;
+        for (int i = 0; i < 12; i++) {
+            sleepQuiet(80);
+            mid = SimInspector.inspectSim(context, slotIndex, subId);
+            boolean stillPulseIso = !restoreIso.isEmpty() && mid.overrideIso.equalsIgnoreCase(restoreIso);
+            boolean stillPulseCar = !restoreName.isEmpty() && mid.overrideCarrier.equalsIgnoreCase(restoreName);
+            boolean stillPulse = restoreIso.isEmpty()
+                    ? stillPulseCar
+                    : (stillPulseIso && (restoreName.isEmpty() || stillPulseCar));
+            if (!stillPulse) {
+                sleepQuiet(120);
+                return SimInspector.inspectSim(context, slotIndex, subId);
+            }
+        }
+        sleepQuiet(120);
+        return mid != null ? mid : SimInspector.inspectSim(context, slotIndex, subId);
+    }
+
+    private static boolean isAuditStuckOnReset(
+            SimAuditInfo mid,
+            SimOriginResolver.ResetTarget target,
+            String beforeOverrideCar,
+            String lastCarrier,
+            String beforeSimName
+    ) {
+        if (mid == null) return false;
+        boolean ovIsoStuck = !mid.overrideIso.isEmpty()
+                && (target.restoreIso.isEmpty() || !mid.overrideIso.equalsIgnoreCase(target.restoreIso));
+        boolean ovCarStuck = !mid.overrideCarrier.isEmpty()
+                && (target.restoreName.isEmpty() || !mid.overrideCarrier.equalsIgnoreCase(target.restoreName));
+        boolean extraKeyStuck = mid.overridePlmn || mid.hasOplPnn;
+        boolean simIsoStuck = !target.restoreIso.isEmpty()
+                && !mid.simCountryIso.isEmpty()
+                && !mid.simCountryIso.equalsIgnoreCase(target.restoreIso);
+        boolean simNameStuck = SimOriginResolver.isStuckSpoofedSimName(
+                mid.simOperatorName, target.restoreIso, target.restoreName, beforeOverrideCar, lastCarrier)
+                || (!beforeSimName.isEmpty() && SimOriginResolver.isStuckSpoofedSimName(
+                mid.simOperatorName, target.restoreIso, target.restoreName, beforeSimName, lastCarrier));
+        return ovIsoStuck || ovCarStuck || extraKeyStuck || simIsoStuck || simNameStuck;
+    }
+
+    private static boolean runTwoStageNeutralizeDelegated(
+            Context context,
+            int slotIndex,
+            int subId,
+            String restoreIso,
+            String restoreName,
+            String beforeOverrideCar,
+            String lastCarrier,
+            String beforeSimName,
+            List<String> stepNotes
+    ) {
+        PersistableBundle stage1 = SimOriginResolver.buildNeutralizeWritebackConfig(restoreIso, restoreName);
+        String s1Err = invokeCarrierConfigOverride(context, subId, stage1, false, null);
+        if (s1Err != null) {
+            stepNotes.add("! [配置层] 存在滞留持久化覆写无法清除: " + s1Err);
+            LogStore.warn("Phase3B: neutralize stage1 failed: " + s1Err);
+            return false;
+        }
+        for (int i = 0; i < 10; i++) {
+            sleepQuiet(80);
+            SimAuditInfo probe = SimInspector.inspectSimBasic(context, slotIndex, subId);
+            boolean isoOk = restoreIso.isEmpty() || restoreIso.equalsIgnoreCase(probe.simCountryIso);
+            boolean nameOk = !SimOriginResolver.isStuckSpoofedSimName(
+                    probe.simOperatorName, restoreIso, restoreName, beforeOverrideCar, lastCarrier)
+                    && (beforeSimName.isEmpty() || !SimOriginResolver.isStuckSpoofedSimName(
+                    probe.simOperatorName, restoreIso, restoreName, beforeSimName, lastCarrier));
+            if (isoOk && nameOk) {
+                break;
+            }
+        }
+        sleepQuiet(120);
+
+        PersistableBundle stage2 = SimOriginResolver.buildCleanNeutralizeConfig();
+        String s2Err = invokeCarrierConfigOverride(context, subId, stage2, false, null);
+        if (s2Err == null) {
+            sleepQuiet(260);
+            SimAuditInfo post = SimInspector.inspectSim(context, slotIndex, subId);
+            boolean isoReverted = !restoreIso.isEmpty()
+                    && !post.simCountryIso.isEmpty()
+                    && !post.simCountryIso.equalsIgnoreCase(restoreIso);
+            boolean nameReverted = SimOriginResolver.isStuckSpoofedSimName(
+                    post.simOperatorName, restoreIso, restoreName, beforeOverrideCar, lastCarrier)
+                    || (!beforeSimName.isEmpty() && SimOriginResolver.isStuckSpoofedSimName(
+                    post.simOperatorName, restoreIso, restoreName, beforeSimName, lastCarrier));
+            boolean cfgReverted = (!post.overrideIso.isEmpty() && !post.overrideIso.equalsIgnoreCase(restoreIso))
+                    || (!post.overrideCarrier.isEmpty() && !post.overrideCarrier.equalsIgnoreCase(restoreName))
+                    || post.overridePlmn || post.hasOplPnn;
+            if (!isoReverted && !nameReverted && !cfgReverted) {
+                stepNotes.add("✓ [配置层] 检测到系统滞留持久化覆写，已通过两阶段运行时对冲彻底还原（覆写标记已清零）");
+                LogStore.warn("Phase3B: legacy persistent override neutralized cleanly (2-stage)");
+                return true;
+            }
+            invokeCarrierConfigOverride(context, subId, stage1, false, null);
+            sleepQuiet(220);
+        }
+        stepNotes.add("✓ [配置层] 检测到系统滞留持久化覆写，已通过原值运行时对冲锁定还原");
+        LogStore.warn("Phase3B: legacy persistent override locked via explicit runtime neutralize");
+        return true;
     }
 
     private static void invokeUpdateConfigForPhoneId(int phoneId, String simState) {

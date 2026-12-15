@@ -6,9 +6,9 @@ package com.github.nrfr.pro.core;
  */
 public final class AppMeta {
     public static final String APP_NAME = "NRFR PRO";
-    public static final String VERSION_NAME = "2.4.6";
-    public static final String VERSION_SHORT = "2.4";
-    public static final int VERSION_CODE = 32;
+    public static final String VERSION_NAME = "2.5.1";
+    public static final String VERSION_SHORT = "2.5";
+    public static final int VERSION_CODE = 34;
     public static final String PACKAGE_NAME = "com.github.nrfr.pro";
     public static final String LICENSE_NAME = "Apache License 2.0";
 
@@ -20,6 +20,12 @@ public final class AppMeta {
     public static final String ORIG_REPO_URL = "https://github.com/Ackites/Nrfr";
     public static final String ORIG_REPO_SHORT = "github.com/Ackites/Nrfr";
     public static final String ORIG_PACKAGE_NAME = "com.github.nrfr";
+
+    // 推荐替代/增强 Shizuku 工具（未检测到 Shizuku 权限时提供）
+    public static final String SHEVERY_NAME = "Shevery";
+    public static final String SHEVERY_REPO_URL = "https://github.com/HmnDev-Tech/shevery";
+    public static final String SHEVERY_REPO_SHORT = "github.com/HmnDev-Tech/shevery";
+    public static final String SHEVERY_PACKAGE_NAME = "com.hamondev.shevery";
 
     // 本衍生仓库与维护者信息
     public static final String GITHUB_REPO_NAME = "NRFR Pro";

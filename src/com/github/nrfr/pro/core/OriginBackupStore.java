@@ -21,20 +21,61 @@ public final class OriginBackupStore {
     private static final String PREF = "nrfr_pro_stealth_store";
 
     public static final class OriginSnapshot {
-        public final String origSimOp;       // e.g. "46001"
-        public final String origSimIso;      // e.g. "cn"
-        public final String origSimName;     // e.g. "China Unicom"
-        public final String origDisplayName; // e.g. "聯通"
+        public final String origSimOp;          // e.g. "46001"
+        public final String origSimIso;         // e.g. "cn"
+        public final String origSimName;        // e.g. "小米移动" / "中国联通"
+        public final String origDisplayName;    // e.g. "小米移动" / "主卡"
+        public final String origSubCarrier;     // SubscriptionInfo.getCarrierName()
+        public final String origNetName;        // TelephonyManager.getNetworkOperatorName()
+        public final String origCarrierIdName;  // TelephonyManager.getSimCarrierIdName()
 
         public OriginSnapshot(String origSimOp, String origSimName, String origDisplayName) {
-            this(origSimOp, "", origSimName, origDisplayName);
+            this(origSimOp, "", origSimName, origDisplayName, "", "", "");
         }
 
         public OriginSnapshot(String origSimOp, String origSimIso, String origSimName, String origDisplayName) {
+            this(origSimOp, origSimIso, origSimName, origDisplayName, "", "", "");
+        }
+
+        public OriginSnapshot(
+                String origSimOp,
+                String origSimIso,
+                String origSimName,
+                String origDisplayName,
+                String origSubCarrier,
+                String origNetName,
+                String origCarrierIdName
+        ) {
             this.origSimOp = origSimOp == null ? "" : origSimOp.trim();
             this.origSimIso = origSimIso == null ? "" : origSimIso.trim().toLowerCase(Locale.ROOT);
             this.origSimName = origSimName == null ? "" : origSimName.trim();
             this.origDisplayName = origDisplayName == null ? "" : origDisplayName.trim();
+            this.origSubCarrier = origSubCarrier == null ? "" : origSubCarrier.trim();
+            this.origNetName = origNetName == null ? "" : origNetName.trim();
+            this.origCarrierIdName = origCarrierIdName == null ? "" : origCarrierIdName.trim();
+        }
+
+        /** 返回进入应用时记录下的最准确原始运营商/卡槽名称（优先保留非四大运营商 / MVNO / 自定义卡名） */
+        public String getBestOriginalName() {
+            String[] priority = {origDisplayName, origSubCarrier, origSimName, origNetName, origCarrierIdName};
+            for (String s : priority) {
+                if (!s.isEmpty() && !SimOriginResolver.isGenericEnglishCarrierName(s)) {
+                    return s;
+                }
+            }
+            for (String s : priority) {
+                if (!s.isEmpty()) return s;
+            }
+            return "";
+        }
+
+        public boolean isChinaBroadnet() {
+            return SimAuditInfo.isBroadnetMccMnc(origSimOp)
+                    || SimAuditInfo.isBroadnetName(origSimName)
+                    || SimAuditInfo.isBroadnetName(origDisplayName)
+                    || SimAuditInfo.isBroadnetName(origSubCarrier)
+                    || SimAuditInfo.isBroadnetName(origNetName)
+                    || SimAuditInfo.isBroadnetName(origCarrierIdName);
         }
     }
 
@@ -104,6 +145,9 @@ public final class OriginBackupStore {
         String keyIso = "orig_iso_" + info.subId;
         String keyName = "orig_name_" + info.subId;
         String keyDisp = "orig_disp_" + info.subId;
+        String keySubCar = "orig_sub_carrier_" + info.subId;
+        String keyNetName = "orig_net_name_" + info.subId;
+        String keyCidName = "orig_cid_name_" + info.subId;
         String lastMcc = sp.getString("last_mccmnc_" + info.subId, "");
         String lastIso = sp.getString("last_iso_" + info.subId, "");
         String lastCar = sp.getString("last_carrier_" + info.subId, "");
@@ -112,6 +156,9 @@ public final class OriginBackupStore {
         String curOrigIso = sp.getString(keyIso, "");
         String curOrigName = sp.getString(keyName, "");
         String curOrigDisp = sp.getString(keyDisp, "");
+        String curOrigSubCar = sp.getString(keySubCar, "");
+        String curOrigNetName = sp.getString(keyNetName, "");
+        String curOrigCidName = sp.getString(keyCidName, "");
 
         String infoOp = info.simOperator != null ? info.simOperator.trim() : "";
         String infoIso = info.simCountryIso != null ? info.simCountryIso.trim().toLowerCase(Locale.ROOT) : "";
@@ -155,6 +202,15 @@ public final class OriginBackupStore {
                 && curOrigDisp.equalsIgnoreCase(lastCar)
                 && !info.subDisplayName.isEmpty()
                 && !info.subDisplayName.equalsIgnoreCase(lastCar));
+        boolean subCarPolluted = origMccMismatched
+                || ("cn".equalsIgnoreCase(mccDerivedIso) && SimOriginResolver.looksLikeForeignCarrierForCn(curOrigSubCar))
+                || (!curOrigSubCar.isEmpty() && !lastCar.isEmpty() && curOrigSubCar.equalsIgnoreCase(lastCar));
+        boolean netNamePolluted = origMccMismatched
+                || ("cn".equalsIgnoreCase(mccDerivedIso) && SimOriginResolver.looksLikeForeignCarrierForCn(curOrigNetName))
+                || (!curOrigNetName.isEmpty() && !lastCar.isEmpty() && curOrigNetName.equalsIgnoreCase(lastCar));
+        boolean cidNamePolluted = origMccMismatched
+                || ("cn".equalsIgnoreCase(mccDerivedIso) && SimOriginResolver.looksLikeForeignCarrierForCn(curOrigCidName))
+                || (!curOrigCidName.isEmpty() && !lastCar.isEmpty() && curOrigCidName.equalsIgnoreCase(lastCar));
 
         SharedPreferences.Editor ed = sp.edit();
         boolean changed = false;
@@ -174,8 +230,17 @@ public final class OriginBackupStore {
                 changed = true;
             }
         }
-        if (!sp.contains(keyName) || namePolluted) {
-            String bestName = !info.simOperatorName.isEmpty() ? info.simOperatorName : info.networkOperatorName;
+
+        // 记录进入应用时的真实原始名称（非四大运营商/虚拟运营商/自定义卡槽名全维度留存）
+        // 若此前在未授权阶段只记录了通用英文名（如 China Unicom），一旦读到更准确的原生卡名/非通用名自动升级保留
+        boolean shouldUpgradeGenericName = !curOrigName.isEmpty()
+                && SimOriginResolver.isGenericEnglishCarrierName(curOrigName)
+                && !info.simOperatorName.isEmpty()
+                && !SimOriginResolver.isGenericEnglishCarrierName(info.simOperatorName);
+        if (!sp.contains(keyName) || curOrigName.isEmpty() || namePolluted || shouldUpgradeGenericName) {
+            String bestName = !info.simOperatorName.isEmpty()
+                    ? info.simOperatorName
+                    : (!info.subCarrierName.isEmpty() ? info.subCarrierName : info.networkOperatorName);
             if (!bestName.isEmpty()
                     && !("cn".equalsIgnoreCase(candidateIso) && SimOriginResolver.looksLikeForeignCarrierForCn(bestName))
                     && (lastCar.isEmpty() || !bestName.equalsIgnoreCase(lastCar))) {
@@ -186,7 +251,13 @@ public final class OriginBackupStore {
                 changed = true;
             }
         }
-        if ((!sp.contains(keyDisp) || dispPolluted) && !info.subDisplayName.isEmpty()) {
+
+        boolean shouldUpgradeGenericDisp = !curOrigDisp.isEmpty()
+                && SimOriginResolver.isGenericEnglishCarrierName(curOrigDisp)
+                && !info.subDisplayName.isEmpty()
+                && !SimOriginResolver.isGenericEnglishCarrierName(info.subDisplayName);
+        if ((!sp.contains(keyDisp) || curOrigDisp.isEmpty() || dispPolluted || shouldUpgradeGenericDisp)
+                && !info.subDisplayName.isEmpty()) {
             if (!("cn".equalsIgnoreCase(candidateIso) && SimOriginResolver.looksLikeForeignCarrierForCn(info.subDisplayName))
                     && (lastCar.isEmpty() || !info.subDisplayName.equalsIgnoreCase(lastCar))) {
                 ed.putString(keyDisp, info.subDisplayName);
@@ -199,6 +270,49 @@ public final class OriginBackupStore {
             ed.remove(keyDisp);
             changed = true;
         }
+
+        if ((!sp.contains(keySubCar) || curOrigSubCar.isEmpty() || subCarPolluted) && !info.subCarrierName.isEmpty()) {
+            if (!("cn".equalsIgnoreCase(candidateIso) && SimOriginResolver.looksLikeForeignCarrierForCn(info.subCarrierName))
+                    && (lastCar.isEmpty() || !info.subCarrierName.equalsIgnoreCase(lastCar))) {
+                ed.putString(keySubCar, info.subCarrierName);
+                changed = true;
+            } else if (subCarPolluted) {
+                ed.remove(keySubCar);
+                changed = true;
+            }
+        } else if (subCarPolluted) {
+            ed.remove(keySubCar);
+            changed = true;
+        }
+
+        if ((!sp.contains(keyNetName) || curOrigNetName.isEmpty() || netNamePolluted) && !info.networkOperatorName.isEmpty()) {
+            if (!("cn".equalsIgnoreCase(candidateIso) && SimOriginResolver.looksLikeForeignCarrierForCn(info.networkOperatorName))
+                    && (lastCar.isEmpty() || !info.networkOperatorName.equalsIgnoreCase(lastCar))) {
+                ed.putString(keyNetName, info.networkOperatorName);
+                changed = true;
+            } else if (netNamePolluted) {
+                ed.remove(keyNetName);
+                changed = true;
+            }
+        } else if (netNamePolluted) {
+            ed.remove(keyNetName);
+            changed = true;
+        }
+
+        if ((!sp.contains(keyCidName) || curOrigCidName.isEmpty() || cidNamePolluted) && !info.simCarrierIdName.isEmpty()) {
+            if (!("cn".equalsIgnoreCase(candidateIso) && SimOriginResolver.looksLikeForeignCarrierForCn(info.simCarrierIdName))
+                    && (lastCar.isEmpty() || !info.simCarrierIdName.equalsIgnoreCase(lastCar))) {
+                ed.putString(keyCidName, info.simCarrierIdName);
+                changed = true;
+            } else if (cidNamePolluted) {
+                ed.remove(keyCidName);
+                changed = true;
+            }
+        } else if (cidNamePolluted) {
+            ed.remove(keyCidName);
+            changed = true;
+        }
+
         if (changed) {
             ed.apply();
             LogStore.info((opPolluted || isoPolluted || namePolluted || dispPolluted ? "已自动修正 SIM 原始参数 sub=" : "已备份 SIM 原始参数 sub=")
@@ -206,13 +320,16 @@ public final class OriginBackupStore {
                     + " op=" + infoOp
                     + " iso=" + candidateIso
                     + " name=" + info.simOperatorName
-                    + " disp=" + info.subDisplayName);
+                    + " disp=" + info.subDisplayName
+                    + " net=" + info.networkOperatorName
+                    + " subCar=" + info.subCarrierName);
         }
     }
 
     /**
      * 在一次完整的「还原」执行成功且实值核验通过后调用：
-     * 无条件用已验证的真实物理卡参数覆盖旧快照，彻底清除旧版本遗留的 44010/JP/NTT docomo 等脏备份。
+     * 锁定真实物理 MCC/MNC 与国家码；对名称字段采取保护策略：
+     * 若已有进入应用时记录的干净原始名称（例如非四大运营商/MVNO/自定义卡名），绝不用还原后系统回退的通用名（如 China Unicom）覆盖！
      */
     public static void saveVerifiedOrigin(
             Context ctx, int subId, String op, String iso, String name, String displayName
@@ -225,6 +342,20 @@ public final class OriginBackupStore {
         if (!SimOriginResolver.isValidPlmn(cleanOp) && !SimOriginResolver.isValidIso(cleanIso)) return;
 
         SharedPreferences sp = prefs(ctx);
+        String existingOp = sp.getString("orig_op_" + subId, "");
+        String existingName = sp.getString("orig_name_" + subId, "");
+        String existingDisp = sp.getString("orig_disp_" + subId, "");
+        String lastCar = sp.getString("last_carrier_" + subId, "");
+
+        boolean mccChanged = !existingOp.isEmpty() && cleanOp.length() >= 3 && existingOp.length() >= 3
+                && !existingOp.substring(0, 3).equals(cleanOp.substring(0, 3));
+        boolean existingNamePolluted = mccChanged
+                || (!existingName.isEmpty() && "cn".equals(cleanIso) && SimOriginResolver.looksLikeForeignCarrierForCn(existingName))
+                || (!existingName.isEmpty() && !lastCar.isEmpty() && existingName.equalsIgnoreCase(lastCar));
+        boolean existingDispPolluted = mccChanged
+                || (!existingDisp.isEmpty() && "cn".equals(cleanIso) && SimOriginResolver.looksLikeForeignCarrierForCn(existingDisp))
+                || (!existingDisp.isEmpty() && !lastCar.isEmpty() && existingDisp.equalsIgnoreCase(lastCar));
+
         SharedPreferences.Editor ed = sp.edit();
         if (SimOriginResolver.isValidPlmn(cleanOp)) {
             ed.putString("orig_op_" + subId, cleanOp);
@@ -232,29 +363,40 @@ public final class OriginBackupStore {
         if (SimOriginResolver.isValidIso(cleanIso)) {
             ed.putString("orig_iso_" + subId, cleanIso);
         }
-        if (!cleanName.isEmpty() && !("cn".equals(cleanIso) && SimOriginResolver.looksLikeForeignCarrierForCn(cleanName))) {
-            ed.putString("orig_name_" + subId, cleanName);
-        } else {
-            ed.remove("orig_name_" + subId);
+        // 仅当原备份为空或被污染时才写入，保护已记录的真实非四大运营商原名不被 "China Unicom" 覆盖
+        if (existingName.isEmpty() || existingNamePolluted) {
+            if (!cleanName.isEmpty() && !("cn".equals(cleanIso) && SimOriginResolver.looksLikeForeignCarrierForCn(cleanName))) {
+                ed.putString("orig_name_" + subId, cleanName);
+            } else if (existingNamePolluted) {
+                ed.remove("orig_name_" + subId);
+            }
         }
-        if (!cleanDisp.isEmpty() && !("cn".equals(cleanIso) && SimOriginResolver.looksLikeForeignCarrierForCn(cleanDisp))) {
-            ed.putString("orig_disp_" + subId, cleanDisp);
-        } else {
-            ed.remove("orig_disp_" + subId);
+        if (existingDisp.isEmpty() || existingDispPolluted) {
+            if (!cleanDisp.isEmpty() && !("cn".equals(cleanIso) && SimOriginResolver.looksLikeForeignCarrierForCn(cleanDisp))) {
+                ed.putString("orig_disp_" + subId, cleanDisp);
+            } else if (existingDispPolluted) {
+                ed.remove("orig_disp_" + subId);
+            }
         }
         ed.apply();
         LogStore.info("已锁定真实 SIM 原始快照 sub=" + subId + " op=" + cleanOp + " iso=" + cleanIso
-                + " name=" + cleanName + " disp=" + cleanDisp);
+                + " name=" + (existingName.isEmpty() || existingNamePolluted ? cleanName : existingName)
+                + " disp=" + (existingDisp.isEmpty() || existingDispPolluted ? cleanDisp : existingDisp));
     }
 
     public static OriginSnapshot getBackup(Context ctx, int subId) {
-        if (ctx == null || subId <= 0 || !isStorageUnlocked(ctx)) return new OriginSnapshot("", "", "", "");
+        if (ctx == null || subId <= 0 || !isStorageUnlocked(ctx)) {
+            return new OriginSnapshot("", "", "", "", "", "", "");
+        }
         SharedPreferences sp = prefs(ctx);
         return new OriginSnapshot(
                 sp.getString("orig_op_" + subId, ""),
                 sp.getString("orig_iso_" + subId, ""),
                 sp.getString("orig_name_" + subId, ""),
-                sp.getString("orig_disp_" + subId, "")
+                sp.getString("orig_disp_" + subId, ""),
+                sp.getString("orig_sub_carrier_" + subId, ""),
+                sp.getString("orig_net_name_" + subId, ""),
+                sp.getString("orig_cid_name_" + subId, "")
         );
     }
 
@@ -286,6 +428,17 @@ public final class OriginBackupStore {
                 .putString("last_carrier_" + subId, carrier == null ? "" : carrier)
                 .putString("last_short_" + subId, shortName == null ? "" : shortName)
                 .putString("last_mccmnc_" + subId, mccMnc == null ? "" : mccMnc)
+                .apply();
+    }
+
+    /** 清除该卡槽上次掩埋的草稿/自定义选择记录（还原成功后调用，防止自定义参数残留旧伪装值） */
+    public static void clearLastChoice(Context ctx, int subId) {
+        if (!isStorageUnlocked(ctx) || subId <= 0) return;
+        prefs(ctx).edit()
+                .remove("last_iso_" + subId)
+                .remove("last_carrier_" + subId)
+                .remove("last_short_" + subId)
+                .remove("last_mccmnc_" + subId)
                 .apply();
     }
 

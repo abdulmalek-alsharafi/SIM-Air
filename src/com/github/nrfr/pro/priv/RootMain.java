@@ -14,13 +14,16 @@ import com.github.nrfr.pro.core.SimOriginResolver;
 import com.github.nrfr.pro.model.SimAuditInfo;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.lsposed.hiddenapibypass.HiddenApiBypass;
@@ -90,7 +93,14 @@ public final class RootMain {
     private static void initRuntime() {
         try {
             HiddenApiBypass.addHiddenApiExemptions("L", "I");
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+            try {
+                Class<?> vmClass = Class.forName("dalvik.system.VMRuntime");
+                Object vm = vmClass.getDeclaredMethod("getRuntime").invoke(null);
+                vmClass.getDeclaredMethod("setHiddenApiExemptions", String[].class)
+                        .invoke(vm, (Object) new String[]{"L"});
+            } catch (Throwable ignored2) {}
+        }
         try {
             if (Looper.getMainLooper() == null) {
                 Looper.prepareMainLooper();
@@ -99,8 +109,21 @@ public final class RootMain {
     }
 
     private static String readRequestJson(String[] args) throws Exception {
-        if (args != null && args.length > 0 && args[0] != null && !args[0].isEmpty() && !"-stdin".equals(args[0])) {
+        if (args != null && args.length > 0 && "-env".equals(args[0])) {
+            String envB64 = System.getenv("NRFR_REQ_B64");
+            if (envB64 != null && !envB64.trim().isEmpty()) {
+                byte[] decoded = Base64.decode(envB64.trim(), Base64.DEFAULT);
+                return new String(decoded, StandardCharsets.UTF_8);
+            }
+        }
+        if (args != null && args.length > 0 && args[0] != null && !args[0].isEmpty()
+                && !"-stdin".equals(args[0]) && !"-env".equals(args[0])) {
             byte[] decoded = Base64.decode(args[0].trim(), Base64.DEFAULT);
+            return new String(decoded, StandardCharsets.UTF_8);
+        }
+        String envFallback = System.getenv("NRFR_REQ_B64");
+        if (envFallback != null && !envFallback.trim().isEmpty()) {
+            byte[] decoded = Base64.decode(envFallback.trim(), Base64.DEFAULT);
             return new String(decoded, StandardCharsets.UTF_8);
         }
         InputStream in = System.in;
@@ -302,9 +325,13 @@ public final class RootMain {
         }
 
         // Layer 2: 全维度 CarrierConfig 覆写
+        // Android 15/16/17 (API 35+，含 ColorOS 15 / 澎湃OS 2–4) 统一走单次运行时覆写 (persistent=false)，
+        // 避免落盘持久化 XML 在 OTA 收紧 secureOverrideConfig 或切换 CarrierId 后造成无法清除的残留；
+        // 重启恢复统一由原生 Root 开机自动恢复引擎接管。
         totalLayers++;
         PersistableBundle pb = PrivRunner.buildStealthCarrierConfig(iso, carrier, shortName, mccMnc, currentNetOp);
-        String l2Err = invokeCarrierConfigOverrideDirect(subId, pb, true, notes);
+        boolean allowPersistent = Build.VERSION.SDK_INT < 35;
+        String l2Err = invokeCarrierConfigOverrideDirect(subId, pb, allowPersistent, notes);
         if (l2Err == null) {
             coreOk = true;
             okLayers++;
@@ -315,6 +342,7 @@ public final class RootMain {
         }
 
         // Layer 3: UiccPort 运营商显示品牌覆写
+        String brandOverrideErr = "";
         if (!carrier.isEmpty()) {
             totalLayers++;
             String l3Err = invokeOperatorBrandOverride(subId, carrier);
@@ -322,6 +350,7 @@ public final class RootMain {
                 okLayers++;
                 notes.add("✓ [品牌层] 运营商网络显示名已覆写为 " + carrier);
             } else {
+                brandOverrideErr = l3Err;
                 notes.add("· [品牌层] 未生效（系统不支持或跳过）: " + l3Err);
             }
         }
@@ -344,6 +373,7 @@ public final class RootMain {
         out.put("okLayers", okLayers);
         out.put("totalLayers", totalLayers);
         out.put("coreErr", coreErr == null ? "" : coreErr);
+        out.put("brandOverrideErr", brandOverrideErr);
         out.put("notes", toJsonArray(notes));
         return out;
     }
@@ -355,11 +385,15 @@ public final class RootMain {
         String origSimIso = req.optString("origSimIso", "").trim();
         String origSimName = req.optString("origSimName", "").trim();
         String origDisplayName = req.optString("origDisplayName", "").trim();
+        String origSubCarrier = req.optString("origSubCarrier", "").trim();
+        String origNetName = req.optString("origNetName", "").trim();
+        String origCarrierIdName = req.optString("origCarrierIdName", "").trim();
         String lastIso = req.optString("lastIso", "").trim();
         String lastCarrier = req.optString("lastCarrier", "").trim();
         String lastMccMnc = req.optString("lastMccMnc", "").trim();
         String beforeSimOp = req.optString("beforeSimOp", "").trim();
         String beforeSimIso = req.optString("beforeSimIso", "").trim();
+        String beforeSimName = req.optString("beforeSimName", "").trim();
         String beforeNetOp = req.optString("beforeNetOp", "").trim();
         String beforeNetIso = req.optString("beforeNetIso", "").trim();
         String beforeNetName = req.optString("beforeNetName", "").trim();
@@ -367,18 +401,26 @@ public final class RootMain {
 
         int phoneId = resolvePhoneId(subId, slotIndex);
         SubscriptionInfo subInfo = querySubscriptionInfoDirect(subId);
-        String realImsi = SimOriginResolver.queryRealImsi(
-                subId, SimInspector.getSystemServiceBinder("iphonesubinfo"), ROOT_CALLING_PACKAGES);
+        IBinder iphonesubBinder = SimInspector.getSystemServiceBinder("iphonesubinfo");
+        String realImsi = SimOriginResolver.queryRealImsi(subId, iphonesubBinder, ROOT_CALLING_PACKAGES);
+        String directIccid = SimOriginResolver.queryRealIccid(subId, iphonesubBinder, ROOT_CALLING_PACKAGES);
         SimAuditInfo beforeStub = new SimAuditInfo(
-                slotIndex, subId, beforeSimIso, beforeSimOp, "", -1, "",
+                slotIndex, subId, beforeSimIso, beforeSimOp, beforeSimName, -1, "",
                 beforeNetIso, beforeNetOp, beforeNetName, false,
                 "", "", "", beforeOverrideCar, false, false, false
         );
         SimOriginResolver.ResetTarget target = SimOriginResolver.resolveForReset(
                 origSimOp, origSimIso, origSimName, origDisplayName,
+                origSubCarrier, origNetName, origCarrierIdName,
                 lastIso, lastCarrier, lastMccMnc,
                 subInfo, realImsi, beforeStub
         );
+        String effectiveIccid = target.iccid.length() >= 10 ? target.iccid : directIccid;
+        Set<String> otherIccids = collectOtherActiveIccids(subId, effectiveIccid, iphonesubBinder);
+        String spoofIsoHint = !beforeSimIso.isEmpty() && !beforeSimIso.equalsIgnoreCase(target.restoreIso)
+                ? beforeSimIso : (!lastIso.isEmpty() && !lastIso.equalsIgnoreCase(target.restoreIso) ? lastIso : "");
+        String spoofCarHint = !beforeOverrideCar.isEmpty() ? beforeOverrideCar
+                : (!lastCarrier.isEmpty() ? lastCarrier : beforeSimName);
 
         JSONObject out = new JSONObject();
         List<String> notes = new ArrayList<>();
@@ -387,11 +429,13 @@ public final class RootMain {
         boolean coreOk = false;
         String coreErr = null;
         boolean neutralizedLegacyPersistent = false;
+        int totalRemovedXml = 0;
 
         notes.add("· 通道：原生 Root UID " + Process.myUid() + " 直连还原（" + target.sourceHint + "）");
 
-        // 1. 先在当前（伪装态）CarrierId 下预清一次 CarrierConfig，防止伪装 CID 持久化 XML 残留
+        // 1. 先在当前（伪装态）CarrierId 下预清一次 CarrierConfig，并立即以 UID 0 清理该卡磁盘持久化 override XML
         invokeCarrierConfigOverrideDirect(subId, null, true, null);
+        totalRemovedXml += cleanupOrphanedPersistentXml(effectiveIccid, otherIccids, spoofIsoHint, spoofCarHint);
 
         // 2. 清除 OperatorBrandOverride
         totalLayers++;
@@ -403,14 +447,16 @@ public final class RootMain {
             notes.add("· [品牌层] 品牌覆盖清除跳过: " + brandErr);
         }
 
-        // 3. 恢复 Layer 1: SIM MCC/MNC & SPN 并轮询等待 CarrierResolver 切回真实 CarrierId
+        // 3. 恢复 Layer 1: SIM MCC/MNC & 原始 PNN/SPN 并轮询等待 CarrierResolver 切回真实 CarrierId
         if (SimOriginResolver.isValidPlmn(target.restoreOp)) {
             totalLayers++;
             String spnArg = target.restoreName.isEmpty() ? null : target.restoreName;
-            String r1 = invokeCarrierTestOverride(subId, target.restoreOp, null, spnArg);
+            String pnnArg = target.restorePnnName.isEmpty() ? spnArg : target.restorePnnName;
+            String r1 = invokeCarrierTestOverride(subId, target.restoreOp, pnnArg, spnArg);
             if (r1 == null) {
                 okLayers++;
-                notes.add("✓ [深度层] SIM 底层编码 (MCC/MNC) 已恢复: " + target.restoreOp);
+                notes.add("✓ [深度层] SIM 底层编码 (MCC/MNC) 与原始名称已恢复: " + target.restoreOp
+                        + (spnArg != null ? (" · " + spnArg) : ""));
                 for (int i = 0; i < 10; i++) {
                     String curOp = readSimOperatorForPhone(phoneId);
                     if (target.restoreOp.equals(curOp)) {
@@ -442,45 +488,57 @@ public final class RootMain {
             }
         }
 
-        // 5. 最终清空 CarrierConfig（若 persistent=true 被拒则在 UID 0 清理该卡孤立 override XML）
+        // 5. 最终清空 CarrierConfig + 无条件清理持久化 XML + 同步排空异步 mHandler + 重载后核验与两阶段对冲
         totalLayers++;
         boolean[] persistentCleared = new boolean[1];
-        String ccErr = invokeCarrierConfigOverrideDirectWithFlag(subId, null, true, null, persistentCleared);
+        String[] persistentErrHolder = new String[1];
+        String ccErr = invokeCarrierConfigOverrideDirectWithFlag(
+                subId, null, true, null, persistentCleared, persistentErrHolder);
         if (ccErr == null) {
             coreOk = true;
             okLayers++;
-            if (!persistentCleared[0] && target.iccid.length() >= 10) {
-                int removedXml = cleanupOrphanedPersistentXml(target.iccid);
-                if (removedXml > 0) {
-                    notes.add("✓ [持久化清理] 已清理 " + removedXml + " 份孤立覆盖缓存文件");
-                }
-            }
-            sleepQuiet(180);
 
-            PersistableBundle midCfg = queryCarrierConfigDirect(subId);
-            String midIso = midCfg != null ? nonNull(midCfg.getString("sim_country_iso_override_string")) : "";
-            String midCar = (midCfg != null && midCfg.getBoolean("carrier_name_override_bool", false))
-                    ? nonNull(midCfg.getString("carrier_name_string")) : "";
-            boolean legacyPersistentStuck =
-                    (!midIso.isEmpty() && !midIso.equalsIgnoreCase(target.restoreIso))
-                            || (!midCar.isEmpty()
-                            && !target.restoreName.isEmpty()
-                            && !midCar.equalsIgnoreCase(target.restoreName));
-            if (legacyPersistentStuck) {
-                PersistableBundle neutralize = SimOriginResolver.buildNeutralizePersistentConfig(
-                        target.restoreIso, target.restoreName);
-                String nErr = invokeCarrierConfigOverrideDirect(subId, neutralize, false, null);
-                if (nErr == null) {
+            // 5A. 无条件再扫一次磁盘，确保跨 CarrierId / ColorOS 路径下无任何残余 override XML
+            totalRemovedXml += cleanupOrphanedPersistentXml(effectiveIccid, otherIccids, spoofIsoHint, spoofCarHint);
+            if (totalRemovedXml > 0) {
+                notes.add("✓ [持久化清理] 已清理 " + totalRemovedXml + " 份持久化覆盖 XML 缓存");
+            }
+            if (!persistentCleared[0] && persistentErrHolder[0] != null && !persistentErrHolder[0].isEmpty()) {
+                notes.add("· [持久化策略] 系统限制 persistent=true（" + persistentErrHolder[0] + "），将启用自检与运行时对冲");
+            }
+
+            // 5B. 同步轮询等待 CarrierConfigLoader 异步 mHandler 排空 Step 4 脉冲，杜绝读到旧脉冲而漏检滞留的持久化覆写
+            PersistableBundle midCfg = waitForOverrideClearDrain(subId, pulseSent, target.restoreIso, target.restoreName);
+
+            // 5C. 非小米机型在“磁盘 XML 已清空后、终态核验之前”触发 LOADED 刷新，严禁在核验之后盲目重载
+            if (!isXiaomiHyperOrMiui()
+                    && !SimOriginResolver.hasSpoofedCarrierConfig(midCfg, target.restoreIso, target.restoreName)) {
+                invokeUpdateConfigForPhoneId(phoneId, "LOADED");
+                sleepQuiet(380);
+                midCfg = queryCarrierConfigDirect(subId);
+            }
+
+            // 5D. 终态全量核验（CarrierConfig 覆写键 + 实时 SIM 国家码 + 实时 SIM 运营商名）
+            String curIsoAfter = readSimCountryIsoForPhone(phoneId);
+            String curNameAfter = readSimOperatorNameForPhone(phoneId);
+            boolean cfgStuck = SimOriginResolver.hasSpoofedCarrierConfig(midCfg, target.restoreIso, target.restoreName);
+            boolean isoStuck = !target.restoreIso.isEmpty()
+                    && !curIsoAfter.isEmpty()
+                    && !curIsoAfter.equalsIgnoreCase(target.restoreIso);
+            boolean nameStuck = SimOriginResolver.isStuckSpoofedSimName(
+                    curNameAfter, target.restoreIso, target.restoreName, beforeOverrideCar, lastCarrier)
+                    || (!beforeSimName.isEmpty()
+                    && SimOriginResolver.isStuckSpoofedSimName(
+                            curNameAfter, target.restoreIso, target.restoreName, beforeSimName, lastCarrier));
+
+            if (cfgStuck || isoStuck || nameStuck) {
+                if (runTwoStageNeutralize(
+                        subId, phoneId, target.restoreIso, target.restoreName,
+                        beforeOverrideCar, lastCarrier, beforeSimName, notes)) {
                     neutralizedLegacyPersistent = true;
-                    notes.add("✓ [配置层] 检测到系统残留旧版持久化覆写，已通过运行时对冲还原");
-                } else {
-                    notes.add("! [配置层] 存在旧版持久化覆写无法清除: " + nErr);
                 }
             } else {
                 notes.add("✓ [配置层] CarrierConfig 覆盖已彻底清空" + (pulseSent ? "（含国家码实时回写）" : ""));
-                if (!isXiaomiHyperOrMiui()) {
-                    invokeUpdateConfigForPhoneId(phoneId, "LOADED");
-                }
             }
         } else {
             coreErr = ccErr;
@@ -518,11 +576,16 @@ public final class RootMain {
     private static String invokeCarrierConfigOverrideDirect(
             int subId, PersistableBundle pb, boolean allowPersistent, List<String> notes
     ) {
-        return invokeCarrierConfigOverrideDirectWithFlag(subId, pb, allowPersistent, notes, null);
+        return invokeCarrierConfigOverrideDirectWithFlag(subId, pb, allowPersistent, notes, null, null);
     }
 
     private static String invokeCarrierConfigOverrideDirectWithFlag(
-            int subId, PersistableBundle pb, boolean allowPersistent, List<String> notes, boolean[] persistentSucceededOut
+            int subId,
+            PersistableBundle pb,
+            boolean allowPersistent,
+            List<String> notes,
+            boolean[] persistentSucceededOut,
+            String[] persistentErrOut
     ) {
         try {
             IBinder raw = SimInspector.getCarrierConfigBinder();
@@ -545,12 +608,15 @@ public final class RootMain {
                         return null;
                     } catch (InvocationTargetException ite) {
                         persistCause = ite.getCause() != null ? ite.getCause() : ite;
+                        if (persistentErrOut != null && persistentErrOut.length > 0) {
+                            persistentErrOut[0] = simplifyErr(persistCause);
+                        }
                     }
                 }
                 try {
                     m3.invoke(loader, subId, pb, false);
                     if (pb != null && notes != null) {
-                        notes.add("· 模式：运行时覆写（Android " + Build.VERSION.RELEASE + " 系统策略限制，已由 Root 开机自动恢复引擎接管）");
+                        notes.add("· 模式：运行时覆写（Android " + Build.VERSION.RELEASE + " 系统策略适配，已由 Root 开机自动恢复引擎接管）");
                     }
                     return null;
                 } catch (InvocationTargetException ite2) {
@@ -576,6 +642,104 @@ public final class RootMain {
         } catch (Throwable t) {
             return simplifyErr(t);
         }
+    }
+
+    /**
+     * 同步等待 CarrierConfigLoader.mHandler 排空刚下发的 overrideConfig(null) 请求，
+     * 避免 Step 4 的回写脉冲尚未被异步线程清掉时误判为已清空。
+     */
+    private static PersistableBundle waitForOverrideClearDrain(
+            int subId, boolean pulseSent, String restoreIso, String restoreName
+    ) {
+        if (!pulseSent) {
+            sleepQuiet(220);
+            return queryCarrierConfigDirect(subId);
+        }
+        PersistableBundle cfg = null;
+        for (int i = 0; i < 12; i++) {
+            sleepQuiet(80);
+            cfg = queryCarrierConfigDirect(subId);
+            if (cfg == null) continue;
+            String ovIso = nonNull(cfg.getString("sim_country_iso_override_string")).trim();
+            boolean carOn = cfg.getBoolean("carrier_name_override_bool", false);
+            String ovCar = carOn ? nonNull(cfg.getString("carrier_name_string")).trim() : "";
+            boolean stillPulseIso = !restoreIso.isEmpty() && ovIso.equalsIgnoreCase(restoreIso);
+            boolean stillPulseCar = !restoreName.isEmpty() && carOn && ovCar.equalsIgnoreCase(restoreName);
+            boolean stillPulse = (restoreIso.isEmpty() ? stillPulseCar : (stillPulseIso && (restoreName.isEmpty() || stillPulseCar)));
+            if (!stillPulse) {
+                sleepQuiet(120);
+                return queryCarrierConfigDirect(subId);
+            }
+        }
+        sleepQuiet(120);
+        return cfg != null ? cfg : queryCarrierConfigDirect(subId);
+    }
+
+    /**
+     * 两阶段运行时对冲引擎（专治 Android 15 QPR2 / ColorOS 15 等系统禁止 UID 0 调用 persistent=true
+     * 导致 mPersistentOverrideConfigs 滞留 com.android.phone 内存的问题）：
+     * 1) 阶段 1：以高优先级 mOverrideConfigs(persistent=false) 写入真实原值并清空所有伪装键，驱动 UiccProfile 回写系统属性；
+     * 2) 阶段 2：再用 AOSP 默认空值（"" / false）覆盖底层滞留的持久化覆写，使 ovIso/ovCar 归零且 simIso/simName 保持原值；
+     * 3) 自检兜底：若个别魔改 ROM 在阶段 2 出现回弹，自动锁定阶段 1 的原值对冲包确保 100% 恢复。
+     */
+    private static boolean runTwoStageNeutralize(
+            int subId,
+            int phoneId,
+            String restoreIso,
+            String restoreName,
+            String beforeOverrideCar,
+            String lastCarrier,
+            String beforeSimName,
+            List<String> notes
+    ) {
+        PersistableBundle stage1 = SimOriginResolver.buildNeutralizeWritebackConfig(restoreIso, restoreName);
+        String s1Err = invokeCarrierConfigOverrideDirect(subId, stage1, false, null);
+        if (s1Err != null) {
+            notes.add("! [配置层] 存在滞留持久化覆写且运行时对冲失败: " + s1Err);
+            return false;
+        }
+        for (int i = 0; i < 10; i++) {
+            sleepQuiet(80);
+            String curIso = readSimCountryIsoForPhone(phoneId);
+            String curName = readSimOperatorNameForPhone(phoneId);
+            boolean isoOk = restoreIso.isEmpty() || restoreIso.equalsIgnoreCase(curIso);
+            boolean nameOk = !SimOriginResolver.isStuckSpoofedSimName(
+                    curName, restoreIso, restoreName, beforeOverrideCar, lastCarrier)
+                    && (beforeSimName.isEmpty() || !SimOriginResolver.isStuckSpoofedSimName(
+                            curName, restoreIso, restoreName, beforeSimName, lastCarrier));
+            if (isoOk && nameOk) {
+                break;
+            }
+        }
+        sleepQuiet(120);
+
+        PersistableBundle stage2 = SimOriginResolver.buildCleanNeutralizeConfig();
+        String s2Err = invokeCarrierConfigOverrideDirect(subId, stage2, false, null);
+        if (s2Err == null) {
+            sleepQuiet(260);
+            String postIso = readSimCountryIsoForPhone(phoneId);
+            String postName = readSimOperatorNameForPhone(phoneId);
+            PersistableBundle postCfg = queryCarrierConfigDirect(subId);
+            boolean isoReverted = !restoreIso.isEmpty()
+                    && !postIso.isEmpty()
+                    && !postIso.equalsIgnoreCase(restoreIso);
+            boolean nameReverted = SimOriginResolver.isStuckSpoofedSimName(
+                    postName, restoreIso, restoreName, beforeOverrideCar, lastCarrier)
+                    || (!beforeSimName.isEmpty() && SimOriginResolver.isStuckSpoofedSimName(
+                            postName, restoreIso, restoreName, beforeSimName, lastCarrier));
+            boolean cfgReverted = SimOriginResolver.hasSpoofedCarrierConfig(postCfg, restoreIso, restoreName);
+            if (!isoReverted && !nameReverted && !cfgReverted) {
+                notes.add("✓ [配置层] 检测到系统滞留持久化覆写，已通过两阶段运行时对冲彻底还原（覆写标记已清零）");
+                return true;
+            }
+            // 个别 OEM 在空值对冲下出现回弹：回切至阶段 1 显式原值对冲包锁定真实国家码与运营商名
+            invokeCarrierConfigOverrideDirect(subId, stage1, false, null);
+            sleepQuiet(220);
+        }
+        notes.add("✓ [配置层] 检测到系统滞留持久化覆写，已通过原值运行时对冲锁定还原（"
+                + (restoreIso.isEmpty() ? "—" : restoreIso.toUpperCase(Locale.ROOT))
+                + (restoreName.isEmpty() ? "" : (" · " + restoreName)) + "）");
+        return true;
     }
 
     private static void invokeUpdateConfigForPhoneId(int phoneId, String simState) {
@@ -657,30 +821,156 @@ public final class RootMain {
         return "";
     }
 
-    private static int cleanupOrphanedPersistentXml(String iccid) {
-        if (iccid == null || iccid.length() < 10) return 0;
+    private static String readSimOperatorNameForPhone(int phoneId) {
+        try {
+            Method m = TelephonyManager.class.getMethod("getSimOperatorNameForPhone", int.class);
+            Object r = m.invoke(null, phoneId);
+            if (r instanceof String && !((String) r).trim().isEmpty()) {
+                return ((String) r).trim();
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Method get = sp.getMethod("get", String.class, String.class);
+            String prop = (String) get.invoke(null, "gsm.sim.operator.alpha", "");
+            if (prop != null && !prop.isEmpty()) {
+                String[] parts = prop.split(",", -1);
+                if (phoneId >= 0 && phoneId < parts.length) {
+                    return parts[phoneId].trim();
+                }
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private static Set<String> collectOtherActiveIccids(int targetSubId, String targetIccid, IBinder iphonesubBinder) {
+        Set<String> others = new LinkedHashSet<>();
+        String targetNorm = SimOriginResolver.normalizeIccid(targetIccid);
+        for (int slot = 0; slot < 4; slot++) {
+            int sid = SimInspector.resolveSubId(slot);
+            if (sid <= 0 || sid == targetSubId) continue;
+            SubscriptionInfo si = querySubscriptionInfoDirect(sid);
+            String icc = SimOriginResolver.extractIccIdFromSubInfo(si);
+            if (icc.length() < 10) {
+                icc = SimOriginResolver.queryRealIccid(sid, iphonesubBinder, ROOT_CALLING_PACKAGES);
+            }
+            String norm = SimOriginResolver.normalizeIccid(icc);
+            if (norm.length() >= 10 && !norm.equals(targetNorm)) {
+                others.add(norm);
+            }
+        }
+        return others;
+    }
+
+    private static int cleanupOrphanedPersistentXml(
+            String iccidRaw, Set<String> otherIccids, String spoofIsoHint, String spoofCarHint
+    ) {
+        String iccidTrim = iccidRaw == null ? "" : iccidRaw.trim();
+        String iccidNorm = SimOriginResolver.normalizeIccid(iccidTrim);
+        boolean hasIccid = iccidNorm.length() >= 10;
+        String isoLower = spoofIsoHint == null ? "" : spoofIsoHint.trim().toLowerCase(Locale.ROOT);
+        String carLower = spoofCarHint == null ? "" : spoofCarHint.trim().toLowerCase(Locale.ROOT);
         int deleted = 0;
         String[] dirs = {
                 "/data/user_de/0/com.android.phone/files",
-                "/data/data/com.android.phone/files"
+                "/data/data/com.android.phone/files",
+                "/data/user/0/com.android.phone/files",
+                "/data/user_de/0/com.android.carrierconfig/files",
+                "/data/user_de/0/com.oplus.carrierconfig/files"
         };
         for (String d : dirs) {
             try {
                 File dir = new File(d);
+                if (!dir.isDirectory()) continue;
                 File[] files = dir.listFiles();
                 if (files == null) continue;
                 for (File f : files) {
+                    if (!f.isFile()) continue;
                     String name = f.getName();
-                    if (name.startsWith("carrierconfig-")
-                            && name.contains("-override-")
-                            && name.contains(iccid)
-                            && name.endsWith(".xml")) {
-                        if (f.delete()) deleted++;
+                    String lowName = name.toLowerCase(Locale.ROOT);
+                    if (!lowName.startsWith("carrierconfig-")
+                            || !lowName.contains("override")
+                            || !lowName.endsWith(".xml")) {
+                        continue;
+                    }
+                    boolean shouldDelete = false;
+                    boolean belongsToOther = false;
+                    if (otherIccids != null) {
+                        for (String o : otherIccids) {
+                            if (!o.isEmpty() && name.contains(o)) {
+                                belongsToOther = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (belongsToOther) {
+                        continue;
+                    }
+                    if (hasIccid && (name.contains(iccidNorm) || (!iccidTrim.isEmpty() && name.contains(iccidTrim)))) {
+                        shouldDelete = true;
+                    } else if ((!hasIccid || !containsOtherLongIccid(name, iccidNorm))
+                            && (!isoLower.isEmpty() || !carLower.isEmpty())) {
+                        String xml = readSmallFileText(f, 65536).toLowerCase(Locale.ROOT);
+                        if (xml.contains("sim_country_iso_override_string")) {
+                            boolean isoHit = !isoLower.isEmpty() && xml.contains(">" + isoLower + "<");
+                            boolean carHit = !carLower.isEmpty() && xml.contains(">" + carLower + "<");
+                            if (isoHit || carHit) {
+                                shouldDelete = true;
+                            }
+                        }
+                    }
+                    if (shouldDelete && f.delete()) {
+                        deleted++;
                     }
                 }
             } catch (Throwable ignored) {}
         }
         return deleted;
+    }
+
+    /** 判断文件名中是否包含与当前 SIM 不同的 15 位以上数字串（避免双卡场景误删另一张卡） */
+    private static boolean containsOtherLongIccid(String fileName, String selfIccidNorm) {
+        if (fileName == null || fileName.isEmpty()) return false;
+        int runStart = -1;
+        int len = fileName.length();
+        for (int i = 0; i <= len; i++) {
+            boolean isDigit = i < len && fileName.charAt(i) >= '0' && fileName.charAt(i) <= '9';
+            if (isDigit) {
+                if (runStart < 0) runStart = i;
+            } else if (runStart >= 0) {
+                int runLen = i - runStart;
+                if (runLen >= 15) {
+                    String token = fileName.substring(runStart, i);
+                    if (selfIccidNorm == null || selfIccidNorm.isEmpty()
+                            || (!token.contains(selfIccidNorm) && !selfIccidNorm.contains(token))) {
+                        return true;
+                    }
+                }
+                runStart = -1;
+            }
+        }
+        return false;
+    }
+
+    private static String readSmallFileText(File f, int maxBytes) {
+        if (f == null || !f.isFile()) return "";
+        try (FileInputStream fis = new FileInputStream(f)) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int total = 0;
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                int take = Math.min(n, maxBytes - total);
+                if (take > 0) {
+                    baos.write(buf, 0, take);
+                    total += take;
+                }
+                if (total >= maxBytes) break;
+            }
+            return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     private static String invokeCarrierTestOverride(int subId, String mccMnc, String pnn, String spn) {

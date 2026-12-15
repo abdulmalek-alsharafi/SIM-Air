@@ -116,7 +116,7 @@ public final class PrivClient {
             }
         } catch (Throwable ignored) {}
 
-        boolean suPresent = RootShell.hasSuBinary();
+        boolean suPresent = RootShell.hasRootEnvironment(context);
         boolean rootGranted = false;
         if (interactiveRootProbe) {
             rootGranted = RootShell.checkRootAccess(context, true, true);
@@ -130,6 +130,11 @@ public final class PrivClient {
             }
         } else {
             rootGranted = RootShell.isCachedGranted();
+        }
+
+        String rootLabel = RootShell.getCachedSuLabel();
+        if (rootLabel.isEmpty()) {
+            rootLabel = RootShell.detectInstalledRootManager(context);
         }
 
         ActiveChannel active = ActiveChannel.NONE;
@@ -155,7 +160,7 @@ public final class PrivClient {
                 shizukuGranted,
                 suPresent,
                 rootGranted,
-                RootShell.getCachedSuLabel()
+                rootLabel
         );
     }
 
@@ -172,15 +177,41 @@ public final class PrivClient {
         boolean granted = RootShell.checkRootAccess(context, true, true);
         if (!granted) {
             long elapsed = System.currentTimeMillis() - t0;
-            boolean hasSu = RootShell.hasSuBinary();
+            boolean hasRootEnv = RootShell.hasRootEnvironment(context);
+            String mgr = RootShell.detectInstalledRootManager(context);
+            boolean ksuOrAp = RootShell.isKernelSuOrApatch(context);
+            String lastErr = RootShell.getLastErrorDetail();
+            String summary;
+            String detail;
+            if (ksuOrAp) {
+                summary = "检测到 " + (mgr.isEmpty() ? "KernelSU / APatch" : mgr) + "，请在管理器「超级用户」中手动开启 NRFR PRO 授权";
+                detail = "诊断原因：" + (lastErr.isEmpty() ? "未获 uid=0 响应" : lastErr) + "\n\n"
+                        + "KernelSU / SukiSU / APatch 不会像 Magisk 一样主动弹窗，请按以下步骤开启：\n"
+                        + "1. 打开 " + (mgr.isEmpty() ? "KernelSU / APatch" : mgr) + " 管理器 → 进入「超级用户」列表；\n"
+                        + "2. 搜索并开启「NRFR PRO」的超级用户开关（确认未勾选「卸载模块 / 隐藏 Root」）；\n"
+                        + "3. 返回 NRFR PRO 再次点击「自检 Root 通道」即可直连。";
+            } else if (hasRootEnv) {
+                summary = "请在 " + (mgr.isEmpty() ? "Magisk / KernelSU / APatch" : mgr) + " 中允许 NRFR PRO 超级用户权限";
+                detail = "诊断原因：" + (lastErr.isEmpty() ? "未获 uid=0 响应" : lastErr) + "\n\n"
+                        + "排查建议：\n"
+                        + "1. 确认已在 Root 管理器中授予 NRFR PRO 超级用户权限；\n"
+                        + "2. 若使用 Magisk / Kitsune / Zygisk，请确认未将 NRFR PRO 加入「排除列表 (DenyList) / 隐藏 Root」；\n"
+                        + "3. 若使用 KernelSU / APatch，请到「超级用户」页手动勾选启用。";
+            } else {
+                summary = "未检测到 Root 授权（如使用 KernelSU / APatch 请先在管理器中手动授权）";
+                detail = "诊断原因：" + (lastErr.isEmpty() ? "未检测到 su 二进制且无已知 Root 管理器" : lastErr) + "\n\n"
+                        + "提示：\n"
+                        + "· KernelSU / APatch 默认对未授权 App 隐藏 su，需先在管理器中手动勾选 NRFR PRO；\n"
+                        + "· 若设备未 Root，可改用 Shizuku / Shevery 免 Root 通道。";
+            }
             return new StealthResult(
                     false,
                     false,
                     false,
                     -1,
                     "Root 授权未通过",
-                    hasSu ? "请在 Magisk / KernelSU / APatch 弹窗中允许超级用户权限" : "当前设备未检测到 su 二进制文件",
-                    "检测路径未获得 uid=0 响应，若设备未 Root 可继续使用 Shizuku 免 Root 模式。",
+                    summary,
+                    detail,
                     elapsed
             );
         }
@@ -191,11 +222,16 @@ public final class PrivClient {
             JSONObject resp = RootShell.callRootMain(context, req, 10_000L);
             long elapsed = System.currentTimeMillis() - t0;
             if (resp == null) {
+                String err = RootShell.getLastErrorDetail();
                 return new StealthResult(
                         false, false, false, -1,
                         "Root 特权进程未响应",
                         "已获得 su 权限，但 app_process 执行失败",
-                        "请打开「运行日志与审计」查看具体 stderr 信息。",
+                        "失败详情：" + (err.isEmpty() ? "无 stderr 输出" : err) + "\n\n"
+                                + "常见原因：\n"
+                                + "1. Magisk 排除列表 / KernelSU「卸载模块」限制了访问 APK；\n"
+                                + "2. SELinux 策略拦截 app_process 启动；\n"
+                                + "可打开「运行日志与审计」查看完整日志。",
                         elapsed
                 );
             }
@@ -324,6 +360,10 @@ public final class PrivClient {
         boolean partial = res.getBoolean("partial", false);
         String msg = res.getString("msg", ok ? "已应用" : "未知错误");
         String detail = res.getString("detail", "");
+        boolean netUnchanged = res.getBoolean("networkNameUnchanged", false);
+        String beforeNetName = res.getString("beforeNetName", "");
+        String afterNetName = res.getString("afterNetName", "");
+        String brandOverrideErr = res.getString("brandOverrideErr", "");
         String upperIso = iso.toUpperCase(Locale.ROOT);
         String targetLabel = upperIso + (carrierName != null && !carrierName.isEmpty() ? (" · " + carrierName) : "")
                 + (deepMode && !cleanMccMnc.isEmpty() ? (" (" + cleanMccMnc + ")") : "");
@@ -332,10 +372,12 @@ public final class PrivClient {
             OriginBackupStore.saveLastChoice(context, sim.subId, upperIso, carrierName, shortName, cleanMccMnc);
             OriginBackupStore.saveActiveProfile(context, sim.subId, sim.slotIndex, upperIso, carrierName, shortName, cleanMccMnc, deepMode);
             String title = partial ? ("部分层已生效：" + targetLabel) : ("掩埋成功：" + targetLabel);
-            return new StealthResult(true, partial, false, sim.subId, title, msg, detail, elapsed);
+            return new StealthResult(true, partial, false, sim.subId, title, msg, detail, elapsed,
+                    netUnchanged, beforeNetName, afterNetName, carrierName, brandOverrideErr);
         } else {
             return new StealthResult(false, false, false, sim.subId,
-                    "掩埋失败：" + targetLabel, msg, detail, elapsed);
+                    "掩埋失败：" + targetLabel, msg, detail, elapsed,
+                    netUnchanged, beforeNetName, afterNetName, carrierName, brandOverrideErr);
         }
     }
 
@@ -387,6 +429,7 @@ public final class PrivClient {
             int okLayers = resp.optInt("okLayers", 0);
             int totalLayers = resp.optInt("totalLayers", 0);
             String coreErr = resp.optString("coreErr", resp.optString("msg", "未知错误"));
+            String brandOverrideErr = resp.optString("brandOverrideErr", "");
             List<String> notes = jsonArrayToList(resp.optJSONArray("notes"));
             for (String n : notes) {
                 LogStore.info("[ROOT] " + n);
@@ -396,6 +439,8 @@ public final class PrivClient {
             LogStore.audit("AFTER  " + after.toAuditLine());
             long elapsed = System.currentTimeMillis() - t0;
 
+            boolean netUnchanged = StealthResult.isNetworkNameUnchanged(
+                    carrier, sName, before.networkOperatorName, after.networkOperatorName);
             String report = PrivRunner.buildSingleReport(sim.subId, notes, before, after, true);
             String msg = coreOk
                     ? ("Root 完成 " + okLayers + "/" + totalLayers + " 层 · SIM 隐蔽度 " + after.getSimStealthScore() + "/6")
@@ -407,11 +452,13 @@ public final class PrivClient {
                 OriginBackupStore.saveLastChoice(context, sim.subId, upperIso, carrier, sName, cleanMccMnc);
                 OriginBackupStore.saveActiveProfile(context, sim.subId, sim.slotIndex, upperIso, carrier, sName, cleanMccMnc, deepMode);
                 String title = partial ? ("部分层已生效：" + targetLabel) : ("掩埋成功：" + targetLabel);
-                return new StealthResult(true, partial, false, sim.subId, title, msg, report, elapsed);
+                return new StealthResult(true, partial, false, sim.subId, title, msg, report, elapsed,
+                        netUnchanged, before.networkOperatorName, after.networkOperatorName, carrier, brandOverrideErr);
             } else {
                 LogStore.err("==== NRFR PRO [ROOT] 执行失败 (" + elapsed + "ms): " + coreErr + " ====", null);
                 return new StealthResult(false, false, false, sim.subId,
-                        "掩埋失败：" + targetLabel, msg, report, elapsed);
+                        "掩埋失败：" + targetLabel, msg, report, elapsed,
+                        netUnchanged, before.networkOperatorName, after.networkOperatorName, carrier, brandOverrideErr);
             }
         } catch (Throwable t) {
             LogStore.err("Root 掩埋执行异常", t);
@@ -612,6 +659,9 @@ public final class PrivClient {
         args.putString("origSimIso", backup.origSimIso);
         args.putString("origSimName", backup.origSimName);
         args.putString("origDisplayName", backup.origDisplayName);
+        args.putString("origSubCarrier", backup.origSubCarrier);
+        args.putString("origNetName", backup.origNetName);
+        args.putString("origCarrierIdName", backup.origCarrierIdName);
         args.putString("lastIso", lastIso);
         args.putString("lastCarrier", lastCarrier);
         args.putString("lastMccMnc", lastMccMnc);
@@ -666,11 +716,15 @@ public final class PrivClient {
             req.put("origSimIso", backup.origSimIso);
             req.put("origSimName", backup.origSimName);
             req.put("origDisplayName", backup.origDisplayName);
+            req.put("origSubCarrier", backup.origSubCarrier);
+            req.put("origNetName", backup.origNetName);
+            req.put("origCarrierIdName", backup.origCarrierIdName);
             req.put("lastIso", lastIso);
             req.put("lastCarrier", lastCarrier);
             req.put("lastMccMnc", lastMccMnc);
             req.put("beforeSimOp", before.simOperator);
             req.put("beforeSimIso", before.simCountryIso);
+            req.put("beforeSimName", before.simOperatorName);
             req.put("beforeNetOp", before.networkOperator);
             req.put("beforeNetIso", before.networkCountryIso);
             req.put("beforeNetName", before.networkOperatorName);
@@ -707,12 +761,15 @@ public final class PrivClient {
 
             boolean isoVerified = restoreIso.isEmpty() || restoreIso.equalsIgnoreCase(after.simCountryIso);
             boolean opVerified = restoreOp.isEmpty() || restoreOp.equals(after.simOperator);
-            if (isoVerified && !restoreIso.isEmpty()) {
-                notes.add("✓ [国家码校验] SIM 国家码已确认恢复为 " + after.simCountryIso.toUpperCase(Locale.ROOT));
-            } else if (!isoVerified) {
+            boolean ovStillForeign = !after.overrideIso.isEmpty()
+                    && !restoreIso.isEmpty()
+                    && !after.overrideIso.equalsIgnoreCase(restoreIso);
+            if (!isoVerified) {
                 notes.add("! [国家码校验] 当前国家码仍为 " + (after.simCountryIso.isEmpty() ? "—" : after.simCountryIso)
                         + "（期望 " + restoreIso.toUpperCase(Locale.ROOT)
                         + "），请开关飞行模式 3 秒或重启手机以强制刷新基带缓存");
+            } else if (!restoreIso.isEmpty()) {
+                notes.add("✓ [国家码校验] SIM 国家码已确认恢复为 " + after.simCountryIso.toUpperCase(Locale.ROOT));
             }
             if (!opVerified) {
                 notes.add("! [编码校验] 当前 SIM 编码仍为 " + (after.simOperator.isEmpty() ? "—" : after.simOperator)
@@ -728,7 +785,8 @@ public final class PrivClient {
                 OriginBackupStore.backupIfAbsent(context, after);
             }
 
-            boolean finalPartial = coreOk && (partial || !isoVerified || !opVerified || neutralized);
+            boolean coreVerified = coreOk && isoVerified && opVerified && !ovStillForeign;
+            boolean finalPartial = coreOk && (!isoVerified || !opVerified || ovStillForeign);
             String report = PrivRunner.buildSingleReport(sim.subId, notes, before, after, true);
             String msg;
             if (!coreOk) {
@@ -737,15 +795,21 @@ public final class PrivClient {
                 msg = "Root 覆写已清，但国家码仍为 " + after.simCountryIso.toUpperCase(Locale.ROOT) + "（建议开关飞行模式 3 秒）";
             } else {
                 msg = "Root 国家码已恢复 " + after.simCountryIso.toUpperCase(Locale.ROOT)
-                        + " · 完成 " + okLayers + "/" + totalLayers + " 层";
+                        + " · 完成 " + okLayers + "/" + totalLayers + " 层"
+                        + (neutralized ? "（已对冲系统残留）" : "");
             }
 
             if (coreOk) {
                 String title = finalPartial
                         ? ("SIM " + sim.getSlotNumber() + " 还原部分生效")
                         : ("已还原 SIM " + sim.getSlotNumber() + " 原始配置");
-                LogStore.ok("==== NRFR PRO [ROOT] 还原完成 (" + okLayers + "/" + totalLayers + " 层, iso="
-                        + after.simCountryIso + ", " + elapsed + "ms) ====");
+                if (coreVerified) {
+                    LogStore.ok("==== NRFR PRO [ROOT] 还原完成 (" + okLayers + "/" + totalLayers + " 层, iso="
+                            + after.simCountryIso + ", " + elapsed + "ms) ====");
+                } else {
+                    LogStore.warn("==== NRFR PRO [ROOT] 还原部分生效 (" + okLayers + "/" + totalLayers + " 层, iso="
+                            + after.simCountryIso + " != " + restoreIso + ", ovIso=" + after.overrideIso + ", " + elapsed + "ms) ====");
+                }
                 return new StealthResult(true, finalPartial, true, sim.subId, title, msg, report, elapsed);
             } else {
                 LogStore.err("==== NRFR PRO [ROOT] 还原失败 (" + elapsed + "ms): " + coreErr + " ====", null);

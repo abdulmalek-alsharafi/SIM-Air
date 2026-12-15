@@ -655,7 +655,8 @@ public final class AutoRestoreManager {
             PackageManager pm = context.getPackageManager();
             String[] candidates = {
                     "moe.shizuku.privileged.api",
-                    "moe.shizuku.manager"
+                    "moe.shizuku.manager",
+                    AppMeta.SHEVERY_PACKAGE_NAME
             };
             for (String pkg : candidates) {
                 Intent i = pm.getLaunchIntentForPackage(pkg);

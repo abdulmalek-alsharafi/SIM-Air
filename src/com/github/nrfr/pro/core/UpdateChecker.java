@@ -391,6 +391,30 @@ public final class UpdateChecker {
     public static List<ChangelogEntry> getLocalChangelog() {
         List<ChangelogEntry> list = new ArrayList<>();
         list.add(new ChangelogEntry(
+                "2.5.1",
+                "2026-12-15",
+                "还原专修",
+                Arrays.asList(
+                        "彻底修复一加 Ace 5 / ColorOS 15（Android 15 QPR2+）在 KernelSU / Magisk 原生 Root 及 Shizuku 模式下点击「还原」后国家码与运营商名仍卡在伪装值（如 ovIso=jp / simName=NTT docomo）的顽固 Bug。",
+                        "根治 Android 15 QPR2+ secureOverrideConfig 拦截 UID 0 执行 persistent=true 导致的残留问题：Root 还原新增 IPhoneSubInfo 直读真实 ICCID + 无条件扫描清理 com.android.phone / carrierconfig 跨 CarrierId 持久化 override XML，同步预防新写入时在 Android 15–17 落盘持久化 XML。",
+                        "修复还原阶段的异步 mHandler.post() 竞态与重载顺序缺陷：先同步轮询排空回写脉冲，并将非小米机型的 LOADED 刷新移至终态核验之前，杜绝核验后盲目重载把磁盘旧覆写重新拉回内存。",
+                        "升级两阶段运行时对冲引擎（先写回真实国家码与运营商名，再以 AOSP 默认空值对冲清零 ovIso/ovCar 并自检防回弹），同时修正还原未完全生效时的日志级别与状态提示。"
+                )
+        ));
+        list.add(new ChangelogEntry(
+                "2.5.0",
+                "2026-12-14",
+                "体验升级",
+                Arrays.asList(
+                        "新增「网络显示名未变更」智能提示弹窗：当修改时部分 ROM 或基带限制导致网络显示名未能更改时，自动弹出卡片式说明，清晰给出解决方法（开关飞行模式、开启深度模式、飞行模式+Wi-Fi、原生 Root）以及对各类 App 是否存在实际影响。",
+                        "全面重构原始 SIM 名称备份与还原：进入应用即自动记录每张 SIM 卡的真实原始运营商名、卡槽显示名与网络名（完整兼容非四大运营商 / 虚拟运营商 / 自定义卡槽名），彻底修复还原后错误变成 China Unicom 的问题。",
+                        "全面增强原生 Root 权限获取与兼容性：新增 /debug_ramdisk/su 与 Magisk / KernelSU / KernelSU Next / SukiSU / APatch 管理器识别，新增 su -c / stdin 交互管道 / --mount-master 多策略自动回退，改用环境变量传参杜绝 stdin 截断，修复部分已 Root 设备无法授权或无响应的问题。",
+                        "未检测到 Shizuku 权限时在顶部通道卡、提权抽屉与操作提示中直接提供 Shevery（Shizuku 增强分支）GitHub 仓库链接，并支持一键拉起已安装的 Shevery。",
+                        "新增中国广电（46015）专属提醒：检测到广电用户启用「深度无痕模式」或以深度模式应用时，主动弹出提醒告知 5G 将降级为 4G，并支持一键切回兼容模式保留 5G。",
+                        "重新梳理与优化主界面 Apple HIG 分组排版：将原 6 行混合配置拆分为「掩埋目标」与「引擎与防护」两大清晰分组，优化间距、对齐、雷达瓷砖信息层次与弹窗视觉节奏。"
+                )
+        ));
+        list.add(new ChangelogEntry(
                 "2.4.6",
                 "2026-12-13",
                 "紧急修复",
