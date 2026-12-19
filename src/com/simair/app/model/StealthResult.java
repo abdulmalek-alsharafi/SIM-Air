@@ -1,7 +1,11 @@
 package com.simair.app.model;
 
+import com.simair.app.i18n.L;
+
 /**
- * 掩埋或还原操作的完整结构化反馈结果。
+ * Complete structured result of a stealth-apply or restore operation.
+ * title / summary / detailReport are supplied by the caller, already localized
+ * at creation time via L.t(...); the fields themselves stay plain strings.
  */
 public final class StealthResult {
     public final boolean ok;
@@ -13,7 +17,8 @@ public final class StealthResult {
     public final String detailReport;
     public final long elapsedMs;
 
-    // 网络显示名变更诊断字段（仅在应用掩埋且目标运营商名非空时评估）
+    // Network display-name diagnostic fields (only evaluated when applying stealth
+    // with a non-empty target carrier name)
     public final boolean networkNameUnchanged;
     public final String beforeNetworkName;
     public final String afterNetworkName;
@@ -64,9 +69,28 @@ public final class StealthResult {
         this.brandOverrideErr = brandOverrideErr == null ? "" : brandOverrideErr.trim();
     }
 
+    /** Localized verdict label derived from ok / partial / isReset. */
+    public String getVerdictLabel() {
+        if (isReset) {
+            return ok
+                    ? L.t("Original values restored", "تمت استعادة القيم الأصلية")
+                    : L.t("Restore failed", "فشلت الاستعادة");
+        }
+        if (ok && partial) return L.t("Stealth partly applied", "طُبّق التخفّي جزئيًا");
+        if (ok) return L.t("Stealth applied", "تم تطبيق التخفّي");
+        return L.t("Stealth failed", "فشل تطبيق التخفّي");
+    }
+
+    /** Localized elapsed-time label; digits stay Western/LTR. */
+    public String getElapsedLabel() {
+        return L.f("Took %1$d ms", "استغرق %1$d مللي ثانية", elapsedMs);
+    }
+
     /**
-     * 判断应用掩埋后，网络显示名 (getNetworkOperatorName) 是否未能成功更改为目标运营商名称。
-     * 注意：若手机处于飞行模式/无信号（afterNetName 为空），属于纯净无暴露状态，不视为“无法更改”。
+     * Whether, after applying stealth, the network display name
+     * (getNetworkOperatorName) failed to change to the target carrier name.
+     * Note: airplane mode / no signal (empty afterNetName) is a clean,
+     * unexposed state and does not count as "could not be changed".
      */
     public static boolean isNetworkNameUnchanged(
             String targetCarrier,
@@ -83,7 +107,7 @@ public final class StealthResult {
         }
         if (after.equalsIgnoreCase(tc)) return false;
         if (!ts.isEmpty() && after.equalsIgnoreCase(ts)) return false;
-        // 若名称确实改成了包含目标名称的变体（且不再含国内特征），视为已更改
+        // A variant that contains the target name (and no longer shows domestic traits) counts as changed
         String afterLow = after.toLowerCase();
         String tcLow = tc.toLowerCase();
         String tsLow = ts.toLowerCase();
@@ -93,7 +117,7 @@ public final class StealthResult {
         if (!tsLow.isEmpty() && (afterLow.contains(tsLow) || tsLow.contains(afterLow)) && !SimAuditInfo.isCnName(after)) {
             return false;
         }
-        // 仍为变更前原名，或仍显示国内运营商名，或完全不匹配目标名称 => 判定为网络显示名未能更改
+        // Still the pre-change name, still a domestic carrier name, or no match with the target => unchanged
         if (!before.isEmpty() && after.equalsIgnoreCase(before)) {
             return true;
         }

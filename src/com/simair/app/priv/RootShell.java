@@ -6,6 +6,7 @@ import android.os.SystemClock;
 import android.util.Base64;
 import com.simair.app.core.LogStore;
 import com.simair.app.core.OriginBackupStore;
+import com.simair.app.i18n.L;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
@@ -20,19 +21,26 @@ import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 /**
- * 原生 Root (Magisk / Kitsune / KernelSU / KernelSU Next / SukiSU / APatch / SuperSU) 通道管理器：
- * 1) 兼容 KernelSU / APatch 内核隐藏 su 场景：联合检测 su 路径、/debug_ramdisk/su 与已安装 Root 管理器包名；
- * 2) 多策略容错提权：自动在「su -c」「su stdin 交互管道」「su --mount-master」间切换并缓存有效策略，
- *    修复部分 Root 环境下 su -c 参数截断、stdin EOF 竞争或命名空间隔离导致的无法使用问题；
- * 3) 请求负载改由环境变量 SIMAIR_REQ_B64 传入 RootMain（杜绝 su 守护进程提前关闭 stdin 丢包），
- *    并自动匹配 64/32 位 app_process 与无 --nice-name / 自定义 ANDROID_DATA 兜底。
+ * Native Root (Magisk / Kitsune / KernelSU / KernelSU Next / SukiSU /
+ * APatch / SuperSU) channel manager:
+ * 1) Handles KernelSU / APatch kernel-hidden su: jointly detects su paths,
+ *    /debug_ramdisk/su and installed Root manager packages;
+ * 2) Multi-strategy fault-tolerant elevation: switches automatically
+ *    between "su -c", the "su stdin interactive pipe" and
+ *    "su --mount-master", caching the working strategy, fixing su -c
+ *    argument truncation, stdin EOF races and namespace isolation issues
+ *    on some Root setups;
+ * 3) The request payload is passed to RootMain via the SIMAIR_REQ_B64
+ *    environment variable (so the su daemon closing stdin early cannot
+ *    lose it), auto-matching 64/32-bit app_process with no --nice-name /
+ *    custom ANDROID_DATA fallbacks.
  */
 public final class RootShell {
     private static final Object ROOT_LOCK = new Object();
     private static final long CACHE_TTL_MS = 15_000L;
 
     private static final String[] SU_PATHS = {
-            "/debug_ramdisk/su",
+        "/debug_ramdisk/su",
             "/system/bin/su",
             "/system/xbin/su",
             "/sbin/su",
@@ -50,14 +58,14 @@ public final class RootShell {
     };
 
     private static final String[] MAGISK_MARKERS = {
-            "/debug_ramdisk/.magisk",
+        "/debug_ramdisk/.magisk",
             "/sbin/.magisk",
             "/system/bin/magisk",
             "/dev/magisk"
     };
 
     private static final String[][] ROOT_MANAGER_PKGS = {
-            {"me.weishu.kernelsu", "KernelSU"},
+        {"me.weishu.kernelsu", "KernelSU"},
             {"com.rifsxd.ksunext", "KernelSU Next"},
             {"com.sukisu.ultra", "SukiSU Ultra"},
             {"me.shirkneh.sukisu", "SukiSU"},
@@ -92,7 +100,8 @@ public final class RootShell {
     private RootShell() {}
 
     /**
-     * 仅检测文件系统 PATH 与常见路径是否存在 su（不执行 su，不会弹出授权弹窗）。
+     * Only checks whether su exists on the filesystem PATH and common paths
+     * (never runs su, so no grant prompt appears).
      */
     public static boolean hasSuBinary() {
         for (String p : SU_PATHS) {
@@ -118,7 +127,8 @@ public final class RootShell {
     }
 
     /**
-     * 检测已安装的常见 Root 管理器（专门解决 KernelSU / APatch 在未授权前对普通 App 隐藏 su 文件的问题）。
+     * Detects installed common Root managers (specifically solving KernelSU /
+     * APatch hiding the su file from regular apps before a grant).
      */
     public static String detectInstalledRootManager(Context context) {
         if (context == null) return "";
@@ -136,7 +146,8 @@ public final class RootShell {
     }
 
     /**
-     * 综合判断设备是否存在 Root 环境（su 二进制、Magisk 标记或已安装 Root 管理器）。
+     * Overall check for a Root environment on the device (su binary, Magisk
+     * markers, or an installed Root manager).
      */
     public static boolean hasRootEnvironment(Context context) {
         return hasSuBinary() || !detectInstalledRootManager(context).isEmpty();
@@ -170,11 +181,13 @@ public final class RootShell {
     }
 
     /**
-     * 检测（或主动请求）Root 授权状态。
-     * @param forceRefresh 是否忽略短时缓存重新执行检测
-     * @param interactiveRequest 是否由用户主动触发（给予更长超时等待点击 Magisk 授权弹窗）
+     * Checks (or actively requests) the Root grant state.
+     * @param forceRefresh ignore the short-lived cache and re-run the check
+     * @param interactiveRequest triggered by the user (longer timeout while
+     *        waiting for a tap on the Magisk grant prompt)
      */
     public static boolean checkRootAccess(Context context, boolean forceRefresh, boolean interactiveRequest) {
+        L.init(context);
         long now = SystemClock.elapsedRealtime();
         if (!forceRefresh && cachedCheckedAtMs > 0 && (now - cachedCheckedAtMs) < CACHE_TTL_MS) {
             return cachedGranted;
@@ -187,7 +200,8 @@ public final class RootShell {
             }
 
             long timeoutMs = interactiveRequest ? 20_000L : 5_000L;
-            // 在 UID 0 shell 内直接探测管理器类型与版本，不再嵌套调用 su -v 避免部分 su 挂起或二次弹框
+            // Probe the manager type and version directly inside the UID 0 shell;
+            // no nested su -v call, avoiding hangs or a second prompt on some su builds
             String probeCmd = "id; "
                     + "if [ -x /data/adb/ksud ]; then echo \"KSU:$(/data/adb/ksud -V 2>/dev/null)\"; "
                     + "elif [ -d /data/adb/ksu ]; then echo 'KSU:KernelSU'; "
@@ -212,25 +226,27 @@ public final class RootShell {
                 if (context != null) {
                     OriginBackupStore.setRootEverGranted(context, true);
                 }
-                LogStore.info("Root 授权检测通过 (" + (cachedSuLabel.isEmpty() ? "uid=0" : cachedSuLabel)
-                        + ", bin=" + (cachedSuBin == null ? "su" : cachedSuBin)
-                        + (cachedUseStdinMode ? ", stdin" : ", -c")
-                        + (cachedUseMountMaster ? ", -mm" : "") + ")");
+                LogStore.info(L.f("Root grant check passed (%1$s, bin=%2$s%3$s%4$s)",
+                        "نجح فحص منح Root ‏(%1$s، bin=%2$s%3$s%4$s)",
+                        cachedSuLabel.isEmpty() ? "uid=0" : cachedSuLabel,
+                        cachedSuBin == null ? "su" : cachedSuBin,
+                        cachedUseStdinMode ? ", stdin" : ", -c",
+                        cachedUseMountMaster ? ", -mm" : ""));
             } else {
                 String errReason = idRes.timedOut
-                        ? "等待 Root 授权超时"
+                        ? L.t("Timed out waiting for the Root grant", "انتهت مهلة انتظار منح Root")
                         : ("exit=" + idRes.exitCode + (idRes.stderr.isEmpty() ? "" : (" " + idRes.stderr.trim())));
                 lastErrorDetail = errReason;
-                LogStore.info("Root 授权未就绪: " + errReason);
+                LogStore.info(L.f("Root grant not ready: %1$s", "منح Root غير جاهز: %1$s", errReason));
             }
             return ok;
         }
     }
 
     /**
-     * 在非交互状态下判断是否应静默探测 Root：
-     * - 当用户显式选择了 ROOT 模式；
-     * - 或处于 AUTO 模式且历史上曾授权过 Root。
+     * Decides whether Root should be probed silently in a non-interactive state:
+     * - when the user explicitly selected ROOT mode;
+     * - or in AUTO mode when Root was granted at some point before.
      */
     public static boolean isRootUsableQuietly(Context context) {
         PrivMode mode = context != null ? OriginBackupStore.getPrivMode(context) : PrivMode.AUTO;
@@ -245,18 +261,30 @@ public final class RootShell {
     }
 
     /**
-     * 通过 su + app_process 执行 RootMain 并返回结构化 JSON 结果。
-     * 采用环境变量 SIMAIR_REQ_B64 传递 Base64 请求，彻底避免部分 su 实现关闭/截断 stdin 的兼容性问题。
+     * Runs RootMain via su + app_process and returns the structured JSON result.
+     * The Base64 request is passed via the SIMAIR_REQ_B64 environment variable,
+     * fully avoiding stdin close/truncation issues on some su implementations.
      */
     public static JSONObject callRootMain(Context context, JSONObject request, long timeoutMs) {
         if (context == null || request == null) return null;
+        L.init(context);
+        // Pass the active UI language to the privileged process, which has no
+        // access to app prefs. Optional field: older RootMain builds ignore it,
+        // and requests without it fall back to the device locale there.
+        try {
+            if (!request.has("lang")) {
+                request.put("lang", L.isArabic() ? "ar" : "en");
+            }
+        } catch (Throwable ignored) {}
         String apkPath = null;
         try {
             apkPath = context.getApplicationInfo().sourceDir;
         } catch (Throwable ignored) {}
         if (apkPath == null || apkPath.isEmpty()) {
-            lastErrorDetail = "无法获取应用 APK 路径";
-            LogStore.err("RootShell 无法获取应用 APK 路径", null);
+            lastErrorDetail = L.t("Could not obtain the app APK path",
+                    "تعذّر الحصول على مسار APK للتطبيق");
+            LogStore.err(L.t("RootShell could not obtain the app APK path",
+                    "تعذّر على RootShell الحصول على مسار APK للتطبيق"), null);
             return null;
         }
 
@@ -279,12 +307,15 @@ public final class RootShell {
                 }
             }
 
-            // 若首次启动 app_process 失败（常见于部分 ROM 拒收 --nice-name、/data/dalvik-cache 只读或挂载命名空间隔离），
-            // 自动降级：无 --nice-name + /data/local/tmp ANDROID_DATA + 尝试 --mount-master
+            // If the first app_process launch fails (common on ROMs rejecting
+            // --nice-name, a read-only /data/dalvik-cache, or mount-namespace
+            // isolation), degrade automatically: no --nice-name + /data/local/tmp
+            // ANDROID_DATA + try --mount-master
             String firstErr = summarizeExecErr(res);
             boolean looksDenied = isPermissionDeniedOutput(res);
             if (!res.timedOut && !looksDenied) {
-                LogStore.warn("RootMain 首次执行未获回传，尝试兼容模式重跑: " + firstErr);
+                LogStore.warn(L.f("RootMain first run returned nothing; retrying in compatibility mode: %1$s",
+                        "لم تُرجع أول عملية RootMain شيئاً؛ تتم إعادة المحاولة في وضع التوافق: %1$s", firstErr));
                 ExecResult retry = runSuCommandWithFallback(fallbackCmd, timeoutMs, false);
                 if (!retry.timedOut) {
                     JSONObject parsed2 = extractJsonResponse(retry.stdout);
@@ -295,7 +326,8 @@ public final class RootShell {
                         return parsed2;
                     }
                 }
-                // 再试一次 --mount-master（适配 Magisk 隔离命名空间看不到 /data/app 的情况）
+                // Try --mount-master once more (for Magisk isolated namespaces that
+                // cannot see /data/app)
                 if (!cachedUseMountMaster) {
                     String bin = cachedSuBin != null ? cachedSuBin : "su";
                     ExecResult mmRes = runBinaryCommand(bin, true, cachedUseStdinMode, fallbackCmd, timeoutMs);
@@ -306,7 +338,8 @@ public final class RootShell {
                             cachedGranted = true;
                             cachedCheckedAtMs = SystemClock.elapsedRealtime();
                             lastErrorDetail = "";
-                            LogStore.info("RootMain 通过 --mount-master 兼容通道恢复成功");
+                            LogStore.info(L.t("RootMain recovered via the --mount-master compatibility channel",
+                                    "استعادت RootMain عملها عبر قناة توافق --mount-master"));
                             return parsed3;
                         }
                     }
@@ -316,8 +349,11 @@ public final class RootShell {
                 }
             }
 
-            lastErrorDetail = res.timedOut ? ("执行超时 (" + timeoutMs + "ms)") : firstErr;
-            LogStore.err("RootMain 无有效回传: " + lastErrorDetail, null);
+            lastErrorDetail = res.timedOut
+                    ? L.f("Timed out (%1$dms)", "انتهت المهلة (%1$dms)", timeoutMs)
+                    : firstErr;
+            LogStore.err(L.f("RootMain returned no valid response: %1$s",
+                    "لم تُرجع RootMain استجابة صالحة: %1$s", lastErrorDetail), null);
 
             if (looksDenied) {
                 cachedGranted = false;
@@ -367,14 +403,16 @@ public final class RootShell {
             byte[] decoded = Base64.decode(b64, Base64.DEFAULT);
             return new JSONObject(new String(decoded, StandardCharsets.UTF_8));
         } catch (Throwable t) {
-            LogStore.err("解析 RootMain 回传 JSON 失败", t);
+            LogStore.err(L.t("Failed to parse the RootMain response JSON",
+                    "فشل تحليل JSON استجابة RootMain"), t);
             return null;
         }
     }
 
     private static ExecResult runSuCommandWithFallback(String shellCmd, long timeoutMs, boolean isIdProbe) {
         List<String> candidates = collectSuCandidates();
-        ExecResult bestErr = new ExecResult(-2, "", "未找到可执行 su", false);
+        ExecResult bestErr = new ExecResult(-2, "",
+                L.t("No executable su found", "لم يتم العثور على su قابل للتنفيذ"), false);
 
         for (int idx = 0; idx < candidates.size(); idx++) {
             String bin = candidates.get(idx);
@@ -395,7 +433,9 @@ public final class RootShell {
                 bestErr = r1;
             }
 
-            // 如果二进制确实被拉起但模式不兼容（例如部分 su 不支持 -c 或参数被截断），切换 stdin 交互管道再试一次
+            // If the binary did start but the mode is incompatible (e.g. some su
+            // builds do not support -c or truncate arguments), switch to the stdin
+            // interactive pipe and try once more
             if (r1.exitCode != -2 && !isPermissionDeniedOutput(r1)) {
                 ExecResult r2 = runBinaryCommand(bin, useMm, !tryStdinFirst, shellCmd, Math.min(timeoutMs, 8_000L));
                 if (isSuccessfulOutput(r2, isIdProbe)) {
@@ -420,7 +460,8 @@ public final class RootShell {
         if (cachedSuBin != null && !cachedSuBin.isEmpty()) {
             set.add(cachedSuBin);
         }
-        // 始终优先 "su"：兼容 Magisk PATH 与 KernelSU / APatch 内核 execve("su") 劫持
+        // Always prefer "su" first: compatible with the Magisk PATH and the
+        // KernelSU / APatch kernel execve("su") interception
         set.add("su");
         for (String p : SU_PATHS) {
             try {
@@ -460,7 +501,7 @@ public final class RootShell {
     }
 
     private static String summarizeExecErr(ExecResult r) {
-        if (r == null) return "无输出";
+        if (r == null) return L.t("no output", "لا يوجد إخراج");
         String msg = r.stderr.trim();
         if (msg.isEmpty()) msg = r.stdout.trim();
         if (msg.length() > 260) msg = msg.substring(0, 260) + "…";

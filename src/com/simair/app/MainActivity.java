@@ -42,6 +42,7 @@ import com.simair.app.core.OriginBackupStore;
 import com.simair.app.core.SimInspector;
 import com.simair.app.core.UpdateChecker;
 import com.simair.app.data.RegionCatalog;
+import com.simair.app.i18n.L;
 import com.simair.app.model.SimAuditInfo;
 import com.simair.app.model.StealthResult;
 import com.simair.app.priv.PrivClient;
@@ -49,7 +50,6 @@ import com.simair.app.priv.PrivMode;
 import com.simair.app.priv.RootShell;
 import com.simair.app.ui.AppleIcons;
 import com.simair.app.ui.DeviceAdaptSheet;
-import com.simair.app.ui.DonateSheet;
 import com.simair.app.ui.LogSheet;
 import com.simair.app.ui.NoticeDialogs;
 import com.simair.app.ui.PrivModeSheet;
@@ -89,7 +89,7 @@ public final class MainActivity extends Activity {
     private List<SimAuditInfo> sims = new ArrayList<>();
     private int selectedSlotIndex = -1;
 
-    // 当前编辑中的掩埋目标
+    // Masking target currently being edited
     private String draftIso = "JP";
     private String draftCarrier = "NTT docomo";
     private String draftShortName = "docomo";
@@ -101,7 +101,7 @@ public final class MainActivity extends Activity {
     private boolean syncingInputs = false;
     private final Set<Integer> broadnetDeepConfirmedSubs = new HashSet<>();
 
-    // 关键 UI 引用
+    // Key UI references
     private FrameLayout rootLayout;
     private LinearLayout topNavWrap;
     private Drawable navBgDrawable;
@@ -167,7 +167,7 @@ public final class MainActivity extends Activity {
     private final Shizuku.OnBinderReceivedListener binderReceivedListener = new Shizuku.OnBinderReceivedListener() {
         @Override
         public void onBinderReceived() {
-            LogStore.info("Shizuku Binder 已连接");
+            LogStore.info("Shizuku binder connected");
             autoRestoreAttempted = false;
             refreshAllState();
         }
@@ -176,7 +176,7 @@ public final class MainActivity extends Activity {
     private final Shizuku.OnBinderDeadListener binderDeadListener = new Shizuku.OnBinderDeadListener() {
         @Override
         public void onBinderDead() {
-            LogStore.warn("Shizuku Binder 已断开");
+            LogStore.warn("Shizuku binder disconnected");
             refreshAllState();
         }
     };
@@ -185,9 +185,9 @@ public final class MainActivity extends Activity {
         @Override
         public void onRequestPermissionResult(int requestCode, int grantResult) {
             boolean ok = grantResult == 0;
-            LogStore.info("Shizuku 授权结果: " + (ok ? "已同意" : "已拒绝"));
+            LogStore.info("Shizuku permission result: " + (ok ? "granted" : "denied"));
             if (!ok) {
-                showBanner(false, false, "需要 Shizuku 权限", "请允许 " + AppMeta.APP_NAME + " 使用 Shizuku 以覆写 SIM 配置", null);
+                showBanner(false, false, L.t("Shizuku permission required", "يلزم إذن Shizuku"), L.f("Allow %1$s to use Shizuku to override the SIM configuration", "اسمح لـ %1$s باستخدام Shizuku لتجاوز إعدادات الشريحة", AppMeta.APP_NAME), null);
             } else {
                 autoRestoreAttempted = false;
             }
@@ -208,7 +208,7 @@ public final class MainActivity extends Activity {
                         public void run() {
                             if (isFinishing() || isDestroyed()) return;
                             sims = refreshed;
-                            setBusy(false, "立即应用掩埋");
+                            setBusy(false, L.t("Apply masking now", "تطبيق الإخفاء الآن"));
                             renderSimTabs();
                             renderRadarCard();
                             updateAutoRestoreSub();
@@ -227,11 +227,12 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        L.init(this);
         LogStore.init(this);
         try {
             HiddenApiBypass.addHiddenApiExemptions("L", "I");
         } catch (Throwable t) {
-            LogStore.warn("HiddenApiBypass 初始化异常: " + t.getMessage());
+            LogStore.warn("HiddenApiBypass init failed: " + t.getMessage());
         }
 
         DeviceEnvDetector.DeviceProfile dev = DeviceEnvDetector.refresh(this);
@@ -239,8 +240,8 @@ public final class MainActivity extends Activity {
         deepStealthMode = OriginBackupStore.isDeepStealthEnabled(this);
         autoRestoreEnabled = OriginBackupStore.isAutoRestoreEnabled(this);
 
-        LogStore.info("设备识别: " + dev.marketModel + " | " + dev.osDisplayName
-                + " | " + dev.getAndroidLabel() + " | 视觉适配: " + pal.activeStyleName);
+        LogStore.info("Device detected: " + dev.marketModel + " | " + dev.osDisplayName
+                + " | " + dev.getAndroidLabel() + " | visual style: " + pal.activeStyleName());
 
         buildUi();
         UiKit.setupAdaptiveEdgeToEdge(getWindow(), pal);
@@ -261,25 +262,9 @@ public final class MainActivity extends Activity {
         if (requestCode == 1002) {
             boolean granted = grantResults != null && grantResults.length > 0 && grantResults[0] == 0;
             showBanner(granted, false,
-                    granted ? "已开启重启恢复提醒通知" : "未授予通知权限",
-                    granted ? "手机重启后将及时提示恢复并回报自动恢复结果" : "不影响后台自动恢复，仅关闭状态栏提醒",
+                    granted ? L.t("Restart-restore reminder notifications on", "تم تفعيل إشعارات تذكير الاستعادة بعد إعادة التشغيل") : L.t("Notification permission not granted", "لم يُمنح إذن الإشعارات"),
+                    granted ? L.t("After a restart you will be prompted to restore and told the auto-restore result", "بعد إعادة التشغيل سيتم تنبيهك للاستعادة وإبلاغك بنتيجة الاستعادة التلقائية") : L.t("Background auto-restore is unaffected; only status-bar reminders are off", "الاستعادة التلقائية في الخلفية لا تتأثر؛ يتم إيقاف تنبيهات شريط الحالة فقط"),
                     null);
-        } else if (requestCode == DonateSheet.REQ_WRITE_STORAGE) {
-            boolean granted = grantResults != null && grantResults.length > 0 && grantResults[0] == 0;
-            if (granted) {
-                DonateSheet.saveDonateQrAsync(getApplicationContext(), new DonateSheet.SaveCallback() {
-                    @Override
-                    public void onDone(boolean ok) {
-                        if (isFinishing() || isDestroyed()) return;
-                        showBanner(ok, false,
-                                ok ? "已保存收款码到相册" : "保存收款码失败",
-                                ok ? "已存至 Pictures/SIM Air，可前往微信或支付宝扫一扫选取" : "请直接截屏后使用微信或支付宝扫一扫",
-                                null);
-                    }
-                });
-            } else {
-                showBanner(false, false, "未授予存储权限", "可直接截屏后前往微信或支付宝扫一扫", null);
-            }
         }
     }
 
@@ -330,10 +315,11 @@ public final class MainActivity extends Activity {
 
     private void buildUi() {
         rootLayout = new FrameLayout(this);
+        L.applyDirection(rootLayout);
         rootLayout.setBackground(UiKit.ambientCanvasBackground(pal));
 
         // ---------------------------------------------------------------------
-        // Layer 1: 主滚动内容层（Apple HIG: Content scrolls cleanly under translucent bars）
+        // Layer 1: main scrolling content (Apple HIG: content scrolls cleanly under translucent bars)
         // ---------------------------------------------------------------------
         mainScrollView = new ScrollView(this);
         mainScrollView.setVerticalScrollBarEnabled(false);
@@ -351,47 +337,47 @@ public final class MainActivity extends Activity {
         mainScrollView.addView(centerWrap, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 1.1 Apple Large Title 头部区 + 自动识别系统适配胶囊
+        // 1.1 Apple large-title header + auto-detected system adaptation pill
         buildLargeTitleHeader(scrollContent);
 
-        // 1.2 Shizuku 状态胶囊卡
+        // 1.2 Shizuku status pill card
         buildShizukuCard(scrollContent);
 
-        // 1.3 SIM 分段控制器容器（单卡自动精简，双卡呈现 iOS 滑块分段器）
+        // 1.3 SIM segmented-control container (hidden for one SIM; iOS slider for dual SIM)
         simTabsContainer = new FrameLayout(this);
         LinearLayout.LayoutParams tabsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tabsLp.topMargin = dp(14);
         scrollContent.addView(simTabsContainer, tabsLp);
 
-        // 1.4 Hero SIM 隐蔽度仪表盘卡片
+        // 1.4 Hero SIM stealth dashboard card
         buildRadarCard(scrollContent);
 
-        // 1.5 Apple Inset Grouped 掩埋目标配置分组
+        // 1.5 Apple inset-grouped masking-target configuration
         buildConfigSection(scrollContent);
 
-        // 1.6 Apple Inset Grouped 设备识别与系统适配分组
+        // 1.6 Apple inset-grouped device detection and system adaptation
         buildDeviceSection(scrollContent);
 
         rootLayout.addView(mainScrollView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // ---------------------------------------------------------------------
-        // Layer 2: 悬浮毛玻璃顶部导航栏（滚动自动渐显 Inline Title + 0.5dp 发丝线）
+        // Layer 2: floating frosted-glass top nav (inline title fades in on scroll + 0.5dp hairline)
         // ---------------------------------------------------------------------
         buildFloatingTopNav();
 
         // ---------------------------------------------------------------------
-        // Layer 3: Apple 悬浮灵动通知胶囊（成功 / 警告 / 失败弹性滑入）
+        // Layer 3: Apple floating notification pill (success / warning / failure spring in)
         // ---------------------------------------------------------------------
         buildFloatingBanner();
 
         // ---------------------------------------------------------------------
-        // Layer 4: 悬浮液态玻璃底部操作舱 (Liquid Glass Action Dock)
+        // Layer 4: floating liquid-glass bottom action dock
         // ---------------------------------------------------------------------
         buildFloatingBottomDock();
 
-        // 滚动联动：iOS 26 顶部 8 段余弦渐变雾化（无生硬横切线）+ Large Title 与 Inline Title 无重叠交替
+        // Scroll linkage: iOS 26 eight-step cosine top fade (no hard cut line); large and inline titles cross-fade without overlap
         mainScrollView.setOnScrollChangeListener(new View.OnScrollChangeListener() {
             @Override
             public void onScrollChange(View v, int scrollX, int scrollY, int oldScrollX, int oldScrollY) {
@@ -400,7 +386,7 @@ public final class MainActivity extends Activity {
                     navBgDrawable.setAlpha(Math.round(barP * 255f));
                 }
 
-                // Large Title 先渐隐，Inline Title 后渐显，彻底杜绝两个 SIM Air 重叠
+                // Large title fades out first, inline title fades in after: the two SIM Air titles never overlap
                 float largeFade = 1f - Math.max(0f, Math.min(1f, (scrollY - dp(24)) / (float) dp(42)));
                 if (largeTitleRow != null) {
                     largeTitleRow.setAlpha(largeFade);
@@ -413,7 +399,7 @@ public final class MainActivity extends Activity {
             }
         });
 
-        // 全版本安全区 Insets 适配 (Android 8 ~ Android 17 + 挖孔屏 + 手势小白条)
+        // Safe-area insets for all versions (Android 8 to 17, punch-hole displays, gesture bar)
         applyInsetsPadding();
         rootLayout.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
@@ -462,7 +448,7 @@ public final class MainActivity extends Activity {
         topNavWrap = new LinearLayout(this);
         topNavWrap.setOrientation(LinearLayout.VERTICAL);
 
-        // 8 段余弦渐变雾化顶栏背景（无硬边、无横切线，状态栏 100% 洁净不透底）
+        // Eight-step cosine fade top-bar background (no hard edge; status bar stays fully clean)
         navBgDrawable = UiKit.topProgressiveScrim(pal);
         navBgDrawable.setAlpha(0);
         topNavWrap.setBackground(navBgDrawable);
@@ -480,7 +466,7 @@ public final class MainActivity extends Activity {
         topNavBar.addView(navInlineTitleTv, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 顶部 3 枚极简液态玻璃圆形矢量图标按钮（外观与适配 / 日志 / 刷新）
+        // Three minimal liquid-glass circular icon buttons at the top (appearance & adaptation / logs / refresh)
         topNavBar.addView(makeGlassIconBtn(AppleIcons.Kind.SPARKLE_THEME, pal.accentText, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -503,14 +489,14 @@ public final class MainActivity extends Activity {
                         .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
                 RootShell.invalidateCache();
                 refreshAllState(false, false);
-                showBanner(true, false, "已重新扫描通道与 SIM", "提权状态与最新 Telephony 身份参数已同步", null);
+                showBanner(true, false, L.t("Channels and SIM rescanned", "تمت إعادة فحص القنوات والشريحة"), L.t("Privilege status and latest Telephony identity values are in sync", "تمت مزامنة حالة الصلاحيات وأحدث قيم هوية Telephony"), null);
             }
         }));
 
         topNavWrap.addView(topNavBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 38dp 无感羽化渐变过渡尾区（纯视觉层，不拦截点击触摸事件）
+        // 38dp feathered fade tail (purely visual; does not intercept touches)
         View featherTail = new View(this);
         topNavWrap.addView(featherTail, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
@@ -537,7 +523,7 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
-        lp.leftMargin = dp(8);
+        lp.setMarginStart(dp(8));
         btn.setLayoutParams(lp);
         UiKit.attachPressBounce(btn, 0.90f);
         btn.setOnClickListener(l);
@@ -549,7 +535,7 @@ public final class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(2), dp(4), dp(2), dp(14));
 
-        // 自动识别系统状态微胶囊（点击直达设备与界面适配）
+        // Auto-detected system status mini-pill (tap goes to device & interface adaptation)
         LinearLayout osPill = new LinearLayout(this);
         osPill.setOrientation(LinearLayout.HORIZONTAL);
         osPill.setGravity(Gravity.CENTER_VERTICAL);
@@ -561,11 +547,11 @@ public final class MainActivity extends Activity {
         View dot = new View(this);
         dot.setBackground(UiKit.circle(pal.accent));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(6.5f), dp(6.5f));
-        dLp.rightMargin = dp(6.5f);
+        dLp.setMarginEnd(dp(6.5f));
         osPill.addView(dot, dLp);
 
         TextView osTv = new TextView(this);
-        osTv.setText(pal.device.getShortBadgeText() + " · " + pal.activeStyleName);
+        osTv.setText(pal.device.getShortBadgeText() + " · " + pal.activeStyleName());
         osTv.setTextSize(11.5f);
         osTv.setSingleLine(true);
         osTv.setMaxWidth(dp(230));
@@ -577,7 +563,7 @@ public final class MainActivity extends Activity {
         ImageView arrowIv = new ImageView(this);
         arrowIv.setImageDrawable(AppleIcons.make(this, AppleIcons.Kind.CHEVRON_DOWN, pal.accentText, 12.5f, 2.0f));
         LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(dp(13), dp(13));
-        aLp.leftMargin = dp(4);
+        aLp.setMarginStart(dp(4));
         osPill.addView(arrowIv, aLp);
 
         UiKit.attachPressBounce(osPill, 0.95f);
@@ -623,13 +609,13 @@ public final class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams vtLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vtLp.leftMargin = dp(8);
+        vtLp.setMarginStart(dp(8));
         vtLp.bottomMargin = dp(5);
         largeTitleRow.addView(verTag, vtLp);
         box.addView(largeTitleRow, tlLp);
 
         TextView subTitle = new TextView(this);
-        subTitle.setText("无痕 SIM 运营商与区域身份管理");
+        subTitle.setText(L.t("Traceless SIM carrier and region identity management", "إدارة هوية مشغّل الشريحة والمنطقة دون ترك أثر"));
         subTitle.setTextSize(14f);
         subTitle.setTextColor(pal.textSecondary);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
@@ -649,12 +635,12 @@ public final class MainActivity extends Activity {
         bannerCard = new LinearLayout(this);
         bannerCard.setOrientation(LinearLayout.HORIZONTAL);
         bannerCard.setGravity(Gravity.CENTER_VERTICAL);
-        bannerCard.setPadding(dp(14), dp(12), dp(12), dp(12));
+        bannerCard.setPaddingRelative(dp(14), dp(12), dp(12), dp(12));
         UiKit.applySoftElevation(bannerCard, this, pal, 14f);
 
         bannerIconIv = new ImageView(this);
         LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(22), dp(22));
-        icLp.rightMargin = dp(11);
+        icLp.setMarginEnd(dp(11));
         bannerCard.addView(bannerIconIv, icLp);
 
         LinearLayout bnTexts = new LinearLayout(this);
@@ -672,7 +658,7 @@ public final class MainActivity extends Activity {
         bannerCard.addView(bnTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         bannerDetailBtn = new TextView(this);
-        bannerDetailBtn.setText("详情");
+        bannerDetailBtn.setText(L.t("Details", "التفاصيل"));
         bannerDetailBtn.setTextSize(12f);
         bannerDetailBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         bannerDetailBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
@@ -688,7 +674,7 @@ public final class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams dbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dbLp.leftMargin = dp(6);
+        dbLp.setMarginStart(dp(6));
         bannerCard.addView(bannerDetailBtn, dbLp);
 
         FrameLayout bnClose = new FrameLayout(this);
@@ -702,7 +688,7 @@ public final class MainActivity extends Activity {
             public void onClick(View v) { hideBanner(); }
         });
         LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(clSz, clSz);
-        clLp.leftMargin = dp(4);
+        clLp.setMarginStart(dp(4));
         bannerCard.addView(bnClose, clLp);
 
         int maxW = pal.maxContentWidthDp > 0 ? dp(pal.maxContentWidthDp) : ViewGroup.LayoutParams.MATCH_PARENT;
@@ -723,19 +709,19 @@ public final class MainActivity extends Activity {
         LinearLayout mainRow = new LinearLayout(this);
         mainRow.setOrientation(LinearLayout.HORIZONTAL);
         mainRow.setGravity(Gravity.CENTER_VERTICAL);
-        mainRow.setPadding(dp(16), dp(13), dp(14), dp(13));
+        mainRow.setPaddingRelative(dp(16), dp(13), dp(14), dp(13));
         mainRow.setBackground(UiKit.rippleInsetRow(this, pal, pal.cardRadiusDp, 0f));
 
         shizukuDot = new View(this);
         shizukuDot.setBackground(UiKit.circle(pal.warn));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(9.5f), dp(9.5f));
-        dLp.rightMargin = dp(12);
+        dLp.setMarginEnd(dp(12));
         mainRow.addView(shizukuDot, dLp);
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         shizukuTitleTv = new TextView(this);
-        shizukuTitleTv.setText("正在检测提权通道…");
+        shizukuTitleTv.setText(L.t("Checking privilege channel…", "جارٍ فحص قناة الصلاحيات…"));
         shizukuTitleTv.setTextSize(14.5f);
         shizukuTitleTv.setSingleLine(true);
         shizukuTitleTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -744,7 +730,7 @@ public final class MainActivity extends Activity {
         texts.addView(shizukuTitleTv);
 
         shizukuSubTv = new TextView(this);
-        shizukuSubTv.setText("支持 Shizuku 与原生 Root 双引擎 · 点击切换");
+        shizukuSubTv.setText(L.t("Supports both Shizuku and native Root engines · Tap to switch", "يدعم محركي Shizuku وRoot الأصلي · اضغط للتبديل"));
         shizukuSubTv.setTextSize(12f);
         shizukuSubTv.setMaxLines(2);
         shizukuSubTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -757,7 +743,7 @@ public final class MainActivity extends Activity {
         mainRow.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         shizukuReadyTag = new TextView(this);
-        shizukuReadyTag.setText("已就绪");
+        shizukuReadyTag.setText(L.t("Ready", "جاهز"));
         shizukuReadyTag.setTextSize(11.5f);
         shizukuReadyTag.setSingleLine(true);
         shizukuReadyTag.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -767,11 +753,11 @@ public final class MainActivity extends Activity {
         shizukuReadyTag.setVisibility(View.GONE);
         LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rtLp.leftMargin = dp(10);
+        rtLp.setMarginStart(dp(10));
         mainRow.addView(shizukuReadyTag, rtLp);
 
         shizukuActionBtn = new TextView(this);
-        shizukuActionBtn.setText("授权");
+        shizukuActionBtn.setText(L.t("Authorize", "تفويض"));
         shizukuActionBtn.setTextSize(12.5f);
         shizukuActionBtn.setSingleLine(true);
         shizukuActionBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -789,7 +775,7 @@ public final class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        abLp.leftMargin = dp(10);
+        abLp.setMarginStart(dp(10));
         mainRow.addView(shizukuActionBtn, abLp);
 
         mainRow.setOnClickListener(new View.OnClickListener() {
@@ -801,7 +787,7 @@ public final class MainActivity extends Activity {
         });
         shizukuCard.addView(mainRow);
 
-        // 未检测到 Shizuku 权限时自动展开 Shevery 开源仓库快捷入口条
+        // Shevery repository shortcut bar, auto-expanded when no Shizuku permission is detected
         shizukuSheveryWrap = new LinearLayout(this);
         shizukuSheveryWrap.setOrientation(LinearLayout.VERTICAL);
         shizukuSheveryWrap.setVisibility(View.GONE);
@@ -810,19 +796,19 @@ public final class MainActivity extends Activity {
         LinearLayout sheveryBar = new LinearLayout(this);
         sheveryBar.setOrientation(LinearLayout.HORIZONTAL);
         sheveryBar.setGravity(Gravity.CENTER_VERTICAL);
-        sheveryBar.setPadding(dp(16), dp(10), dp(14), dp(11));
+        sheveryBar.setPaddingRelative(dp(16), dp(10), dp(14), dp(11));
         sheveryBar.setBackground(UiKit.rippleInsetRow(this, pal, 0f, pal.cardRadiusDp));
 
         FrameLayout shIcon = AppleIcons.squircleBadge(this, 0xFF5856D6, AppleIcons.Kind.REPO_LINK, 0xFFFFFFFF, 24, 7);
         LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(dp(24), dp(24));
-        siLp.rightMargin = dp(10);
+        siLp.setMarginEnd(dp(10));
         sheveryBar.addView(shIcon, siLp);
 
         LinearLayout shTexts = new LinearLayout(this);
         shTexts.setOrientation(LinearLayout.VERTICAL);
 
         TextView shTitle = new TextView(this);
-        shTitle.setText("未检测到 Shizuku？获取 Shevery 仓库");
+        shTitle.setText(L.t("No Shizuku detected? Get the Shevery repository", "لم يتم اكتشاف Shizuku؟ احصل على مستودع Shevery"));
         shTitle.setTextSize(12.8f);
         shTitle.setSingleLine(true);
         shTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -831,7 +817,7 @@ public final class MainActivity extends Activity {
         shTexts.addView(shTitle);
 
         TextView shSub = new TextView(this);
-        shSub.setText(AppMeta.SHEVERY_REPO_SHORT + " · 点击前往下载");
+        shSub.setText(L.f("%1$s \u00b7 Tap to download", "%1$s \u00b7 اضغط للتنزيل", AppMeta.SHEVERY_REPO_SHORT));
         shSub.setTextSize(11.2f);
         shSub.setSingleLine(true);
         shSub.setEllipsize(TextUtils.TruncateAt.END);
@@ -849,7 +835,7 @@ public final class MainActivity extends Activity {
         shTag.setBackground(UiKit.roundRect(this, UiKit.withAlpha(0xFF5856D6, pal.dark ? 0x33 : 0x18), 999, 0, 0));
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stLp.leftMargin = dp(8);
+        stLp.setMarginStart(dp(8));
         sheveryBar.addView(shTag, stLp);
         sheveryBar.addView(makeChevronRight());
 
@@ -863,7 +849,7 @@ public final class MainActivity extends Activity {
         sheveryBar.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
-                copyTextWithBanner("已复制 Shevery 仓库链接", AppMeta.SHEVERY_REPO_URL, "Shevery GitHub");
+                copyTextWithBanner(L.t("Shevery repository link copied", "تم نسخ رابط مستودع Shevery"), AppMeta.SHEVERY_REPO_URL, "Shevery GitHub");
                 return true;
             }
         });
@@ -884,14 +870,14 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(12);
 
-        // Hero 顶部：左侧苹果环形隐蔽仪表盘 + 右侧 SIM 核心身份
+        // Hero top: Apple-style stealth ring gauge at the start, core SIM identity beside it
         LinearLayout heroRow = new LinearLayout(this);
         heroRow.setOrientation(LinearLayout.HORIZONTAL);
         heroRow.setGravity(Gravity.CENTER_VERTICAL);
 
         stealthRingView = new UiKit.StealthRingView(this, pal);
         LinearLayout.LayoutParams ringLp = new LinearLayout.LayoutParams(dp(68), dp(68));
-        ringLp.rightMargin = dp(16);
+        ringLp.setMarginEnd(dp(16));
         heroRow.addView(stealthRingView, ringLp);
 
         LinearLayout heroInfo = new LinearLayout(this);
@@ -906,11 +892,11 @@ public final class MainActivity extends Activity {
         radarHeaderFlagTv.setTextSize(21f);
         LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fLp.rightMargin = dp(7);
+        fLp.setMarginEnd(dp(7));
         nameLine.addView(radarHeaderFlagTv, fLp);
 
         radarHeaderTitleTv = new TextView(this);
-        radarHeaderTitleTv.setText("正在扫描 SIM…");
+        radarHeaderTitleTv.setText(L.t("Scanning SIM…", "جارٍ فحص الشريحة…"));
         radarHeaderTitleTv.setTextSize(18.5f);
         radarHeaderTitleTv.setSingleLine(true);
         radarHeaderTitleTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -921,7 +907,7 @@ public final class MainActivity extends Activity {
         heroInfo.addView(nameLine);
 
         radarHeaderMetaTv = new TextView(this);
-        radarHeaderMetaTv.setText("实时读取系统 Telephony 参数");
+        radarHeaderMetaTv.setText(L.t("Reading system Telephony values in real time", "قراءة قيم Telephony في النظام لحظيًا"));
         radarHeaderMetaTv.setTextSize(12.5f);
         radarHeaderMetaTv.setSingleLine(true);
         radarHeaderMetaTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -932,7 +918,7 @@ public final class MainActivity extends Activity {
         heroInfo.addView(radarHeaderMetaTv, mLp);
 
         radarScoreBadgeTv = new TextView(this);
-        radarScoreBadgeTv.setText("检测中");
+        radarScoreBadgeTv.setText(L.t("Checking", "جارٍ الفحص"));
         radarScoreBadgeTv.setTextSize(11.5f);
         radarScoreBadgeTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         radarScoreBadgeTv.setPadding(dp(10), dp(3.5f), dp(10), dp(3.5f));
@@ -945,21 +931,21 @@ public final class MainActivity extends Activity {
         heroRow.addView(heroInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         radarCard.addView(heroRow);
 
-        // 极细发丝分隔
+        // Hairline divider
         View div = UiKit.makeHairline(this, pal, 0);
         LinearLayout.LayoutParams dvLp = (LinearLayout.LayoutParams) div.getLayoutParams();
         dvLp.topMargin = dp(15);
         dvLp.bottomMargin = dp(13);
         radarCard.addView(div);
 
-        // 8 项实时信号 Apple 内嵌柔和瓷砖网格
+        // Eight live-signal Apple inset soft tiles in a grid
         radarGridContainer = new LinearLayout(this);
         radarGridContainer.setOrientation(LinearLayout.VERTICAL);
         radarCard.addView(radarGridContainer);
 
         parent.addView(radarCard, lp);
 
-        // iOS Section Footer 风格：基站边界温和注释放在卡片外侧下方，界面更清爽！
+        // iOS section-footer style: the tower-boundary note sits below the card for a cleaner UI
         radarHintTv = new TextView(this);
         radarHintTv.setTextSize(12f);
         radarHintTv.setTextColor(pal.textHint);
@@ -971,16 +957,16 @@ public final class MainActivity extends Activity {
 
     private void buildConfigSection(LinearLayout parent) {
         // =====================================================================
-        //  分组 1：掩埋目标（国家 / 运营商 / 自定义参数，3 行聚焦卡片）
+        //  Group 1: masking target (country / carrier / custom values, focused 3-row card)
         // =====================================================================
-        parent.addView(makeSectionHeader("掩埋目标", 20));
+        parent.addView(makeSectionHeader(L.t("Masking target", "هدف الإخفاء"), 20));
 
         LinearLayout targetCard = new LinearLayout(this);
         targetCard.setOrientation(LinearLayout.VERTICAL);
         targetCard.setBackground(UiKit.appleCard(this, pal));
         UiKit.applySoftElevation(targetCard, this, pal, pal.dark ? 0f : 2.0f);
 
-        // 行 1：国家 / 地区
+        // Row 1: country / region
         LinearLayout row1 = makeGroupedRow(pal.cardRadiusDp, 0f, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1006,10 +992,10 @@ public final class MainActivity extends Activity {
         regionFlagBadgeTv.setGravity(Gravity.CENTER);
         regionFlagBadgeTv.setBackground(UiKit.roundRect(this, pal.surfaceAlt, 8.5f, 0, 0));
         LinearLayout.LayoutParams rfLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        rfLp.rightMargin = dp(12);
+        rfLp.setMarginEnd(dp(12));
         row1.addView(regionFlagBadgeTv, rfLp);
 
-        LinearLayout r1Texts = makeRowTextPair("国家 / 地区", "");
+        LinearLayout r1Texts = makeRowTextPair(L.t("Country / region", "الدولة / المنطقة"), "");
         regionSubTv = (TextView) r1Texts.findViewWithTag("sub");
         row1.addView(r1Texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -1020,7 +1006,7 @@ public final class MainActivity extends Activity {
 
         targetCard.addView(UiKit.makeHairline(this, pal, 59));
 
-        // 行 2：目标运营商
+        // Row 2: target carrier
         LinearLayout row2 = makeGroupedRow(0f, 0f, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1041,10 +1027,10 @@ public final class MainActivity extends Activity {
         });
         FrameLayout sigBadge = AppleIcons.squircleBadge(this, pal.accent, AppleIcons.Kind.SIGNAL, 0xFFFFFFFF, 32, 8.5f);
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        sbLp.rightMargin = dp(12);
+        sbLp.setMarginEnd(dp(12));
         row2.addView(sigBadge, sbLp);
 
-        LinearLayout r2Texts = makeRowTextPair("目标运营商", "");
+        LinearLayout r2Texts = makeRowTextPair(L.t("Target carrier", "المشغّل المستهدف"), "");
         carrierSubTv = (TextView) r2Texts.findViewWithTag("sub");
         row2.addView(r2Texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -1055,13 +1041,13 @@ public final class MainActivity extends Activity {
 
         targetCard.addView(UiKit.makeHairline(this, pal, 59));
 
-        // 行 3：高级自定义参数（可平滑折叠展开）
+        // Row 3: advanced custom values (smoothly collapsible)
         LinearLayout row4 = makeGroupedRow(0f, pal.cardRadiusDp, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 advancedExpanded = !advancedExpanded;
-                advChevronIv.animate().rotation(advancedExpanded ? 90f : 0f).setDuration(220)
+                advChevronIv.animate().rotation(advancedExpanded ? (L.isRtl() ? -90f : 90f) : 0f).setDuration(220)
                         .setInterpolator(new DecelerateInterpolator()).start();
                 if (advancedExpanded) {
                     advPanel.setVisibility(View.VISIBLE);
@@ -1076,18 +1062,18 @@ public final class MainActivity extends Activity {
         });
         FrameLayout sliderBadge = AppleIcons.squircleBadge(this, 0xFF5856D6, AppleIcons.Kind.SLIDERS, 0xFFFFFFFF, 32, 8.5f);
         LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        slLp.rightMargin = dp(12);
+        slLp.setMarginEnd(dp(12));
         row4.addView(sliderBadge, slLp);
 
-        LinearLayout r4Texts = makeRowTextPair("自定义参数", "手动微调 ISO / 运营商名 / MCC+MNC");
+        LinearLayout r4Texts = makeRowTextPair(L.t("Custom values", "قيم مخصصة"), L.t("Fine-tune ISO / carrier name / MCC+MNC manually", "ضبط ISO / اسم المشغّل / MCC+MNC يدويًا"));
         row4.addView(r4Texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         advChevronIv = makeChevronRight();
-        advChevronIv.setRotation(advancedExpanded ? 90f : 0f);
+        advChevronIv.setRotation(advancedExpanded ? (L.isRtl() ? -90f : 90f) : 0f);
         row4.addView(advChevronIv);
         targetCard.addView(row4);
 
-        // 内联自定义参数折叠区
+        // Inline custom-values collapsible area
         advPanel = new LinearLayout(this);
         advPanel.setOrientation(LinearLayout.VERTICAL);
         advPanel.setPadding(dp(15), dp(2), dp(15), dp(14));
@@ -1095,9 +1081,9 @@ public final class MainActivity extends Activity {
 
         advPanel.addView(UiKit.makeHairline(this, pal, 0));
 
-        customIsoEt = makeAppleInputRow(advPanel, "国家码 ISO", "如 JP / US / GB", 2);
-        customCarrierEt = makeAppleInputRow(advPanel, "运营商 SPN", "如 NTT docomo", 32);
-        customMccMncEt = makeAppleInputRow(advPanel, "MCC + MNC", "5~6 位数字，如 44010", 6);
+        customIsoEt = makeAppleInputRow(advPanel, L.t("Country code (ISO)", "رمز الدولة ISO"), L.t("e.g. JP / US / GB", "مثال: JP / US / GB"), 2);
+        customCarrierEt = makeAppleInputRow(advPanel, L.t("Carrier SPN", "SPN المشغّل"), L.t("e.g. NTT docomo", "مثال: NTT docomo"), 32);
+        customMccMncEt = makeAppleInputRow(advPanel, "MCC + MNC", L.t("5–6 digits, e.g. 44010", "5–6 أرقام، مثال: 44010"), 6);
 
         customIsoEt.addTextChangedListener(new SimpleWatcher() {
             @Override
@@ -1129,23 +1115,23 @@ public final class MainActivity extends Activity {
         parent.addView(targetCard);
 
         // =====================================================================
-        //  分组 2：引擎与防护（深度覆写 / 重启自动恢复 / 提权引擎，3 行独立卡片）
+        //  Group 2: engine & protection (deep override / auto-restore on boot / privilege engine)
         // =====================================================================
-        parent.addView(makeSectionHeader("引擎与防护", 20));
+        parent.addView(makeSectionHeader(L.t("Engine & protection", "المحرك والحماية"), 20));
 
         LinearLayout engineCard = new LinearLayout(this);
         engineCard.setOrientation(LinearLayout.VERTICAL);
         engineCard.setBackground(UiKit.appleCard(this, pal));
         UiKit.applySoftElevation(engineCard, this, pal, pal.dark ? 0f : 2.0f);
 
-        // 行 1：深度无痕模式（广电用户启用时主动提醒 5G 降为 4G）
+        // Row 1: deep stealth mode (warns Broadnet users that 5G drops to 4G when enabled)
         LinearLayout row3 = makeGroupedRow(pal.cardRadiusDp, 0f, null);
         FrameLayout shieldBadge = AppleIcons.squircleBadge(this, pal.ok, AppleIcons.Kind.SHIELD, 0xFFFFFFFF, 32, 8.5f);
         LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        shLp.rightMargin = dp(12);
+        shLp.setMarginEnd(dp(12));
         row3.addView(shieldBadge, shLp);
 
-        LinearLayout r3Texts = makeRowTextPair("深度无痕模式", "同步覆写 MCC/MNC 与 CarrierId");
+        LinearLayout r3Texts = makeRowTextPair(L.t("Deep stealth mode", "وضع التخفّي العميق"), L.t("Also overrides MCC/MNC and CarrierId", "يتجاوز أيضًا MCC/MNC وCarrierId"));
         row3.addView(r3Texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         deepModeSwitch = new UiKit.AppleSwitchView(this, pal);
@@ -1188,13 +1174,13 @@ public final class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        swLp.leftMargin = dp(8);
+        swLp.setMarginStart(dp(8));
         row3.addView(deepModeSwitch, swLp);
         engineCard.addView(row3);
 
         engineCard.addView(UiKit.makeHairline(this, pal, 59));
 
-        // 行 2：重启自动恢复引擎
+        // Row 2: auto-restore-on-boot engine
         LinearLayout rowAuto = makeGroupedRow(0f, 0f, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1204,10 +1190,10 @@ public final class MainActivity extends Activity {
         });
         FrameLayout boltBadge = AppleIcons.squircleBadge(this, 0xFFFF9500, AppleIcons.Kind.BOLT, 0xFFFFFFFF, 32, 8.5f);
         LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        btLp.rightMargin = dp(12);
+        btLp.setMarginEnd(dp(12));
         rowAuto.addView(boltBadge, btLp);
 
-        LinearLayout autoTexts = makeRowTextPair("重启自动恢复", "Shizuku / Root 就绪自动补齐 · 点击设置自启");
+        LinearLayout autoTexts = makeRowTextPair(L.t("Auto-restore on boot", "الاستعادة التلقائية بعد إعادة التشغيل"), L.t("Restores automatically once Shizuku / Root is ready · Tap to set up autostart", "تتم الاستعادة تلقائيًا بمجرد جاهزية Shizuku / Root · اضغط لإعداد التشغيل التلقائي"));
         autoRestoreSubTv = (TextView) autoTexts.findViewWithTag("sub");
         rowAuto.addView(autoTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -1226,20 +1212,20 @@ public final class MainActivity extends Activity {
                 }
                 updateAutoRestoreSub();
                 showBanner(true, false,
-                        isChecked ? "已开启重启自动恢复" : "已关闭重启自动恢复",
-                        isChecked ? "手机重启后提权通道就绪即自动后台恢复已守护卡槽" : "重启后将不会自动重应用，需手动点应用",
+                        isChecked ? L.t("Auto-restore on boot turned on", "تم تفعيل الاستعادة التلقائية بعد إعادة التشغيل") : L.t("Auto-restore on boot turned off", "تم إيقاف الاستعادة التلقائية بعد إعادة التشغيل"),
+                        isChecked ? L.t("After a restart, guarded slots are restored in the background as soon as the privilege channel is ready", "بعد إعادة التشغيل، تتم استعادة الفتحات المحمية في الخلفية بمجرد جاهزية قناة الصلاحيات") : L.t("Masking will not be reapplied automatically after a restart; tap Apply manually", "لن يُعاد تطبيق الإخفاء تلقائيًا بعد إعادة التشغيل؛ اضغط «تطبيق» يدويًا"),
                         null);
             }
         });
         LinearLayout.LayoutParams aswLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        aswLp.leftMargin = dp(8);
+        aswLp.setMarginStart(dp(8));
         rowAuto.addView(autoRestoreSwitch, aswLp);
         engineCard.addView(rowAuto);
 
         engineCard.addView(UiKit.makeHairline(this, pal, 59));
 
-        // 行 3：提权引擎切换（智能自动 / 原生 Root / Shizuku 免 Root）
+        // Row 3: privilege engine switch (smart auto / native Root / root-free Shizuku)
         LinearLayout rowPriv = makeGroupedRow(0f, pal.cardRadiusDp, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1250,10 +1236,10 @@ public final class MainActivity extends Activity {
         FrameLayout rootBadge = AppleIcons.squircleBadge(this, pal.dark ? 0xFF2C2C32 : 0xFF1C1C1E,
                 AppleIcons.Kind.TERMINAL_ROOT, 0xFF30D158, 32, 8.5f);
         LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        rtLp.rightMargin = dp(12);
+        rtLp.setMarginEnd(dp(12));
         rowPriv.addView(rootBadge, rtLp);
 
-        LinearLayout privTexts = makeRowTextPair("提权引擎", "切换原生 Root 模式或 Shizuku 免 Root");
+        LinearLayout privTexts = makeRowTextPair(L.t("Privilege engine", "محرك الصلاحيات"), L.t("Switch between native Root mode and root-free Shizuku", "التبديل بين وضع Root الأصلي وShizuku دون Root"));
         privModeSubTv = (TextView) privTexts.findViewWithTag("sub");
         rowPriv.addView(privTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -1264,7 +1250,7 @@ public final class MainActivity extends Activity {
 
         parent.addView(engineCard);
 
-        // iOS Section Footer（动态随开关与广电卡识别状态更新说明）
+        // iOS section footer (text updates with the switch and Broadnet detection)
         deepModeDescTv = new TextView(this);
         deepModeDescTv.setTextSize(12f);
         deepModeDescTv.setTextColor(pal.textHint);
@@ -1279,14 +1265,14 @@ public final class MainActivity extends Activity {
     }
 
     private void buildDeviceSection(LinearLayout parent) {
-        parent.addView(makeSectionHeader("系统与关于", 20));
+        parent.addView(makeSectionHeader(L.t("System & about", "النظام وحول التطبيق"), 20));
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(UiKit.appleCard(this, pal));
         UiKit.applySoftElevation(card, this, pal, pal.dark ? 0f : 2.0f);
 
-        // 行 1：设备自动识别与系统 UI 适配
+        // Row 1: device auto-detection and system UI adaptation
         LinearLayout devRow = makeGroupedRow(pal.cardRadiusDp, 0f, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1296,29 +1282,65 @@ public final class MainActivity extends Activity {
         });
         FrameLayout phoneBadge = AppleIcons.squircleBadge(this, pal.accent, AppleIcons.Kind.PHONE, 0xFFFFFFFF, 32, 8.5f);
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        pbLp.rightMargin = dp(12);
+        pbLp.setMarginEnd(dp(12));
         devRow.addView(phoneBadge, pbLp);
 
         String devTitle = pal.device.osDisplayName + " · Android " + pal.device.androidRelease;
-        String devSub = pal.device.marketModel + " · " + pal.activeStyleName + " · API " + pal.device.sdkInt;
+        String devSub = pal.device.marketModel + " · " + pal.activeStyleName() + " · API " + pal.device.sdkInt;
         LinearLayout devTexts = makeRowTextPair(devTitle, devSub);
         devRow.addView(devTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView switchTag = new TextView(this);
-        switchTag.setText("适配");
+        switchTag.setText(L.t("Adapt", "تكييف"));
         switchTag.setTextSize(13f);
         switchTag.setTextColor(pal.accentText);
         switchTag.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tagLp.leftMargin = dp(8);
+        tagLp.setMarginStart(dp(8));
         devRow.addView(switchTag, tagLp);
         devRow.addView(makeChevronRight());
         card.addView(devRow);
 
+
         card.addView(UiKit.makeHairline(this, pal, 59));
 
-        // 行 2：更新日志与自动检查 GitHub 更新
+        // Row 2: Language (tap cycles System -> Arabic -> English -> System)
+        LinearLayout langRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                String cur = L.getLanguagePref(MainActivity.this);
+                String next = L.LANG_SYSTEM.equals(cur) ? L.LANG_ARABIC
+                        : (L.LANG_ARABIC.equals(cur) ? L.LANG_ENGLISH : L.LANG_SYSTEM);
+                L.setLanguage(MainActivity.this, next);
+                recreate();
+            }
+        });
+        FrameLayout langBadge = AppleIcons.squircleBadge(this, 0xFF0A84FF,
+                AppleIcons.Kind.SPARKLE_THEME, 0xFFFFFFFF, 32, 8.5f);
+        LinearLayout.LayoutParams lgLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        lgLp.setMarginEnd(dp(12));
+        langRow.addView(langBadge, lgLp);
+
+        LinearLayout langTexts = makeRowTextPair(
+                L.t("Language", "اللغة"),
+                L.t("Tap to change \u00b7 follows device language by default",
+                        "اضغط للتغيير \u00b7 يتبع لغة الجهاز افتراضيًا"));
+        langRow.addView(langTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView langVal = makeTrailingValue();
+        String langPref = L.getLanguagePref(this);
+        langVal.setText(L.LANG_ARABIC.equals(langPref) ? "\u0627\u0644\u0639\u0631\u0628\u064a\u0629"
+                : (L.LANG_ENGLISH.equals(langPref) ? "English"
+                : L.t("System default", "حسب لغة الجهاز")));
+        langRow.addView(langVal);
+        langRow.addView(makeChevronRight());
+        card.addView(langRow);
+
+        card.addView(UiKit.makeHairline(this, pal, 59));
+
+        // Row 3: Changelog and GitHub update check
         LinearLayout updateRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1329,10 +1351,10 @@ public final class MainActivity extends Activity {
         FrameLayout updBadge = AppleIcons.squircleBadge(this, 0xFF32ADE6,
                 AppleIcons.Kind.UPDATE_ARROW, 0xFFFFFFFF, 32, 8.5f);
         LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        upLp.rightMargin = dp(12);
+        upLp.setMarginEnd(dp(12));
         updateRow.addView(updBadge, upLp);
 
-        LinearLayout updTexts = makeRowTextPair("更新日志与检查更新", "自动检测 GitHub 新版本 · 查看更新说明");
+        LinearLayout updTexts = makeRowTextPair(L.t("Changelog & check for updates", "سجل التغييرات والتحقق من التحديثات"), L.t("Automatically checks GitHub for new versions · View release notes", "يتحقق تلقائيًا من GitHub بحثًا عن إصدارات جديدة · عرض ملاحظات الإصدار"));
         updateRowSubTv = (TextView) updTexts.findViewWithTag("sub");
         updateRow.addView(updTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -1343,7 +1365,7 @@ public final class MainActivity extends Activity {
 
         card.addView(UiKit.makeHairline(this, pal, 59));
 
-        // 行 3：开源仓库 (SIM Air)
+        // Row 4: open-source repository (this fork)
         LinearLayout repoRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1354,17 +1376,17 @@ public final class MainActivity extends Activity {
         repoRow.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
-                copyTextWithBanner("已复制仓库链接", AppMeta.GITHUB_REPO_URL, "SIM Air GitHub");
+                copyTextWithBanner(L.t("Repository link copied", "تم نسخ رابط المستودع"), AppMeta.GITHUB_REPO_URL, "SIM Air GitHub");
                 return true;
             }
         });
         FrameLayout repoBadge = AppleIcons.squircleBadge(this, pal.dark ? 0xFF2D2F38 : 0xFF1D1D1F,
                 AppleIcons.Kind.REPO_LINK, 0xFFFFFFFF, 32, 8.5f);
         LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        rpLp.rightMargin = dp(12);
+        rpLp.setMarginEnd(dp(12));
         repoRow.addView(repoBadge, rpLp);
 
-        LinearLayout repoTexts = makeRowTextPair("开源仓库 · " + AppMeta.GITHUB_REPO_NAME, AppMeta.GITHUB_REPO_SHORT);
+        LinearLayout repoTexts = makeRowTextPair(L.f("Open-source repository \u00b7 %1$s", "المستودع مفتوح المصدر \u00b7 %1$s", AppMeta.GITHUB_REPO_NAME), AppMeta.GITHUB_REPO_SHORT);
         repoRow.addView(repoTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView openTag = new TextView(this);
@@ -1374,47 +1396,55 @@ public final class MainActivity extends Activity {
         openTag.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         LinearLayout.LayoutParams opTagLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        opTagLp.leftMargin = dp(8);
+        opTagLp.setMarginStart(dp(8));
         repoRow.addView(openTag, opTagLp);
         repoRow.addView(makeChevronRight());
         card.addView(repoRow);
 
         card.addView(UiKit.makeHairline(this, pal, 59));
 
-        // 行 4：作者抖音号 (KeYanken)
-        LinearLayout douyinRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
+        // Row 5: Original upstream project (attribution)
+        LinearLayout upstreamRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                copyTextWithBanner("已复制抖音号 " + AppMeta.DOUYIN_ID,
-                        "打开抖音搜索「" + AppMeta.DOUYIN_ID + "」即可找到开发者", "Douyin ID", AppMeta.DOUYIN_ID);
+                openExternalUrl(AppMeta.UPSTREAM_REPO_URL);
             }
         });
-        FrameLayout dyBadge = AppleIcons.squircleBadge(this, 0xFF161823,
-                AppleIcons.Kind.DOUYIN_NOTE, 0xFFFFFFFF, 32, 8.5f);
-        LinearLayout.LayoutParams dyLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        dyLp.rightMargin = dp(12);
-        douyinRow.addView(dyBadge, dyLp);
+        upstreamRow.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                copyTextWithBanner(L.t("Original project link copied", "تم نسخ رابط المشروع الأصلي"),
+                        AppMeta.UPSTREAM_REPO_URL, "SIM Air upstream");
+                return true;
+            }
+        });
+        FrameLayout upBadge = AppleIcons.squircleBadge(this, 0xFF161823,
+                AppleIcons.Kind.REPO_LINK, 0xFFFFFFFF, 32, 8.5f);
+        LinearLayout.LayoutParams upsLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        upsLp.setMarginEnd(dp(12));
+        upstreamRow.addView(upBadge, upsLp);
 
-        LinearLayout dyTexts = makeRowTextPair("开发者抖音", "SIM Air 维护者 · 点击一键复制");
-        douyinRow.addView(dyTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout upstreamTexts = makeRowTextPair(
+                L.t("Original project", "المشروع الأصلي"), AppMeta.UPSTREAM_REPO_SHORT);
+        upstreamRow.addView(upstreamTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView dyVal = new TextView(this);
-        dyVal.setText(AppMeta.DOUYIN_ID);
-        dyVal.setTextSize(13f);
-        dyVal.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        dyVal.setTextColor(pal.textSecondary);
-        LinearLayout.LayoutParams dyTagLp = new LinearLayout.LayoutParams(
+        TextView upstreamVal = new TextView(this);
+        upstreamVal.setText(AppMeta.UPSTREAM_AUTHOR);
+        upstreamVal.setTextSize(13f);
+        upstreamVal.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        upstreamVal.setTextColor(pal.textSecondary);
+        LinearLayout.LayoutParams upTagLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dyTagLp.leftMargin = dp(8);
-        douyinRow.addView(dyVal, dyTagLp);
-        douyinRow.addView(makeChevronRight());
-        card.addView(douyinRow);
+        upTagLp.setMarginStart(dp(8));
+        upstreamRow.addView(upstreamVal, upTagLp);
+        upstreamRow.addView(makeChevronRight());
+        card.addView(upstreamRow);
 
         card.addView(UiKit.makeHairline(this, pal, 59));
 
-        // 行 5：关于 SIM Air 与开源许可
-        LinearLayout aboutRow = makeGroupedRow(0f, 0f, new View.OnClickListener() {
+        // Row 6 (bottom): About SIM Air and open-source license
+        LinearLayout aboutRow = makeGroupedRow(0f, pal.cardRadiusDp, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -1424,55 +1454,24 @@ public final class MainActivity extends Activity {
         FrameLayout infoBadge = AppleIcons.squircleBadge(this, pal.dark ? 0xFF48484D : 0xFF8E8E93,
                 AppleIcons.Kind.INFO, 0xFFFFFFFF, 32, 8.5f);
         LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        ibLp.rightMargin = dp(12);
+        ibLp.setMarginEnd(dp(12));
         aboutRow.addView(infoBadge, ibLp);
 
         LinearLayout aboutTexts = makeRowTextPair(
-                "关于 " + AppMeta.APP_NAME + " 与开源许可",
-                "v" + AppMeta.VERSION_NAME + " · " + AppMeta.LICENSE_NAME + " · " + AppMeta.PACKAGE_NAME);
+                L.f("About %1$s and open-source license", "حول %1$s والترخيص مفتوح المصدر", AppMeta.APP_NAME),
+                "v" + AppMeta.VERSION_NAME + " \u00b7 " + AppMeta.LICENSE_NAME + " \u00b7 " + AppMeta.PACKAGE_NAME);
         aboutRow.addView(aboutTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         aboutRow.addView(makeChevronRight());
         card.addView(aboutRow);
 
-        card.addView(UiKit.makeHairline(this, pal, 59));
-
-        // 行 6（最底部）：捐赠支持
-        LinearLayout donateRow = makeGroupedRow(0f, pal.cardRadiusDp, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                DonateSheet.show(MainActivity.this);
-            }
-        });
-        FrameLayout donateBadge = AppleIcons.squircleBadge(this, 0xFFFF375F,
-                AppleIcons.Kind.HEART, 0xFFFFFFFF, 32, 8.5f);
-        LinearLayout.LayoutParams dnLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        dnLp.rightMargin = dp(12);
-        donateRow.addView(donateBadge, dnLp);
-
-        LinearLayout donateTexts = makeRowTextPair(
-                "捐赠支持",
-                "完全免费开源 · 勾选免责声明后可自愿赞赏");
-        donateRow.addView(donateTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView donateTag = new TextView(this);
-        donateTag.setText("赞赏");
-        donateTag.setTextSize(13f);
-        donateTag.setTextColor(0xFFFF375F);
-        donateTag.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        LinearLayout.LayoutParams dnTagLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dnTagLp.leftMargin = dp(8);
-        donateRow.addView(donateTag, dnTagLp);
-        donateRow.addView(makeChevronRight());
-        card.addView(donateRow);
-
         parent.addView(card);
 
-        // 底部开源协议脚注（iOS Section Footer）
+        // Attribution footer (iOS section footer): this fork + original author
         TextView attributionFooter = new TextView(this);
-        attributionFooter.setText(AppMeta.APP_NAME + " 独立开源项目 · 作者 " + AppMeta.DOUYIN_ID
-                + " · 遵循 " + AppMeta.LICENSE_NAME + " 开源协议");
+        attributionFooter.setText(L.f(
+                "%1$s Arabic/English fork by abdulmalek-alsharafi \u00b7 Original project by %2$s \u00b7 Licensed under %3$s",
+                "%1$s نسخة عربية/إنجليزية من abdulmalek-alsharafi \u00b7 المشروع الأصلي من %2$s \u00b7 مرخّص بموجب %3$s",
+                AppMeta.APP_NAME, AppMeta.UPSTREAM_AUTHOR, AppMeta.LICENSE_NAME));
         attributionFooter.setTextSize(11.5f);
         attributionFooter.setTextColor(pal.textHint);
         attributionFooter.setLineSpacing(dp(2.5f), 1f);
@@ -1488,7 +1487,7 @@ public final class MainActivity extends Activity {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(intent);
         } catch (Throwable t) {
-            copyTextWithBanner("已复制仓库链接", url, "SIM Air GitHub");
+            copyTextWithBanner(L.t("Repository link copied", "تم نسخ رابط المستودع"), url, "SIM Air GitHub");
         }
     }
 
@@ -1510,7 +1509,7 @@ public final class MainActivity extends Activity {
         bottomDockWrap = new FrameLayout(this);
         bottomDockWrap.setBackground(UiKit.bottomFadeScrim(pal));
 
-        // 液态玻璃胶囊操作坞
+        // Liquid-glass pill action dock
         LinearLayout dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.HORIZONTAL);
         dock.setGravity(Gravity.CENTER_VERTICAL);
@@ -1518,7 +1517,7 @@ public final class MainActivity extends Activity {
         dock.setBackground(UiKit.glassSurface(this, pal, 30));
         UiKit.applySoftElevation(dock, this, pal, pal.dark ? 10f : 14f);
 
-        // 左：次级胶囊「还原」
+        // Start: secondary Restore pill
         resetBtn = new LinearLayout(this);
         resetBtn.setOrientation(LinearLayout.HORIZONTAL);
         resetBtn.setGravity(Gravity.CENTER);
@@ -1529,11 +1528,11 @@ public final class MainActivity extends Activity {
         ImageView undoIv = new ImageView(this);
         undoIv.setImageDrawable(AppleIcons.make(this, AppleIcons.Kind.UNDO, pal.textPrimary, 16, 1.9f));
         LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(dp(17), dp(17));
-        uLp.rightMargin = dp(6);
+        uLp.setMarginEnd(dp(6));
         resetBtn.addView(undoIv, uLp);
 
         TextView resetTv = new TextView(this);
-        resetTv.setText("还原");
+        resetTv.setText(L.t("Restore", "الاستعادة"));
         resetTv.setTextSize(14.5f);
         resetTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         resetTv.setTextColor(pal.textPrimary);
@@ -1548,10 +1547,10 @@ public final class MainActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.34f);
-        rbLp.rightMargin = dp(8);
+        rbLp.setMarginEnd(dp(8));
         dock.addView(resetBtn, rbLp);
 
-        // 右：主渐变胶囊「立即应用掩埋」
+        // End: primary gradient Apply masking now pill
         applyBtn = new LinearLayout(this);
         applyBtn.setOrientation(LinearLayout.HORIZONTAL);
         applyBtn.setGravity(Gravity.CENTER);
@@ -1562,7 +1561,7 @@ public final class MainActivity extends Activity {
         applyCheckIv = new ImageView(this);
         applyCheckIv.setImageDrawable(AppleIcons.make(this, AppleIcons.Kind.CHECK, 0xFFFFFFFF, 16.5f, 2.2f));
         LinearLayout.LayoutParams ckLp = new LinearLayout.LayoutParams(dp(17), dp(17));
-        ckLp.rightMargin = dp(7);
+        ckLp.setMarginEnd(dp(7));
         applyBtn.addView(applyCheckIv, ckLp);
 
         applySpinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
@@ -1570,11 +1569,11 @@ public final class MainActivity extends Activity {
         applySpinner.setIndeterminateTintList(ColorStateList.valueOf(0xFFFFFFFF));
         applySpinner.setVisibility(View.GONE);
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(dp(17), dp(17));
-        spLp.rightMargin = dp(7);
+        spLp.setMarginEnd(dp(7));
         applyBtn.addView(applySpinner, spLp);
 
         applyBtnTv = new TextView(this);
-        applyBtnTv.setText("立即应用掩埋");
+        applyBtnTv.setText(L.t("Apply masking now", "تطبيق الإخفاء الآن"));
         applyBtnTv.setTextSize(15f);
         applyBtnTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         applyBtnTv.setTextColor(0xFFFFFFFF);
@@ -1603,14 +1602,14 @@ public final class MainActivity extends Activity {
             @Override
             public void run() {
                 rebuildForThemeChange();
-                showBanner(true, false, "界面已切换为 " + pal.activeStyleName,
-                        "已实时应用对应系统的圆角几何与色彩语言", null);
+                showBanner(true, false, L.f("Interface switched to %1$s", "تم تبديل الواجهة إلى %1$s", pal.activeStyleName()),
+                        L.t("The matching system corner geometry and color language were applied live", "تم تطبيق هندسة الزوايا ولغة الألوان الخاصة بالنظام المطابق مباشرة"), null);
             }
         });
     }
 
     /**
-     * 更新应用后首次进入自动弹出本版本更新日志弹窗（每 versionCode 仅弹一次，后续进入不再弹出）。
+     * On first entry after an app update, show this version's changelog dialog (once per versionCode only).
      */
     private void maybeShowWhatsNewOnFirstLaunch() {
         int seenCode = OriginBackupStore.getLastSeenChangelogVersionCode(this);
@@ -1648,7 +1647,7 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * 应用启动时直接检查 GitHub 是否有新版本发布（后台静默，不阻塞 UI 与提权操作）。
+     * At app start, check GitHub for a new release (silent in background; never blocks UI or privilege actions).
      */
     private void maybeRunAutoUpdateCheck() {
         if (autoUpdateCheckedThisSession) return;
@@ -1660,13 +1659,13 @@ public final class MainActivity extends Activity {
     private void runGitHubUpdateCheck(final boolean manual) {
         if (checkingUpdateNow) {
             if (manual) {
-                showBanner(true, true, "正在检查 GitHub 更新", "请稍候片刻…", null);
+                showBanner(true, true, L.t("Checking for GitHub updates", "جارٍ التحقق من تحديثات GitHub"), L.t("Please wait a moment…", "يرجى الانتظار لحظة…"), null);
             }
             return;
         }
         checkingUpdateNow = true;
         if (manual) {
-            showBanner(true, true, "正在检查 GitHub 新版本", "连接 github.com/ken-0819/SIM-Air…", null);
+            showBanner(true, true, L.t("Checking GitHub for a new version", "جارٍ التحقق من GitHub بحثًا عن إصدار جديد"), L.f("Connecting to %1$s\u2026", "جارٍ الاتصال بـ %1$s\u2026", AppMeta.GITHUB_REPO_SHORT), null);
         }
         if (isFinishing() || isDestroyed() || updateExecutor.isShutdown()) {
             checkingUpdateNow = false;
@@ -1696,10 +1695,10 @@ public final class MainActivity extends Activity {
                             }
                         } else if (manual) {
                             if (res.ok) {
-                                showBanner(true, false, "当前已是 GitHub 最新版本",
-                                        "SIM Air v" + res.currentVersion + "（已通过 " + res.sourceChannel + " 核验）", null);
+                                showBanner(true, false, L.t("You are on the latest GitHub version", "أنت تستخدم أحدث إصدار على GitHub"),
+                                        L.f("SIM Air v%1$s (verified via %2$s)", "SIM Air الإصدار %1$s (تم التحقق عبر %2$s)", res.currentVersion, res.sourceChannel), null);
                             } else {
-                                showBanner(false, false, "检查更新失败", res.errorMsg, null);
+                                showBanner(false, false, L.t("Update check failed", "فشل التحقق من التحديثات"), res.errorMsg, null);
                             }
                         }
                     }
@@ -1752,16 +1751,16 @@ public final class MainActivity extends Activity {
             public void onAutoCheckToggled(boolean enabled) {
                 updateUpdateRow();
                 showBanner(true, false,
-                        enabled ? "已开启自动检查更新" : "已关闭自动检查更新",
-                        enabled ? "每次打开应用将自动检测 GitHub 新版本" : "可随时在此页手动检查 GitHub 更新",
+                        enabled ? L.t("Automatic update checks turned on", "تم تفعيل التحقق التلقائي من التحديثات") : L.t("Automatic update checks turned off", "تم إيقاف التحقق التلقائي من التحديثات"),
+                        enabled ? L.t("GitHub will be checked for new versions every time the app opens", "سيتم التحقق من GitHub بحثًا عن إصدارات جديدة عند كل فتح للتطبيق") : L.t("You can check GitHub for updates manually on this page at any time", "يمكنك التحقق يدويًا من تحديثات GitHub في هذه الصفحة في أي وقت"),
                         null);
             }
 
             @Override
             public void onIgnoreVersion(String version) {
                 OriginBackupStore.setIgnoredUpdateVersion(MainActivity.this, version);
-                showBanner(true, false, "已忽略 v" + version + " 更新提醒",
-                        "后续有更新版本时将再次提醒，也可随时在更新中心手动下载", null);
+                showBanner(true, false, L.f("Update reminder for v%1$s ignored", "تم تجاهل تذكير التحديث للإصدار %1$s", version),
+                        L.t("You will be reminded again when a newer version appears, and you can download manually in the update center at any time", "سيتم تذكيرك مجددًا عند ظهور إصدار أحدث، ويمكنك التنزيل يدويًا من مركز التحديثات في أي وقت"), null);
             }
         };
     }
@@ -1771,20 +1770,20 @@ public final class MainActivity extends Activity {
         UpdateChecker.CheckResult res = latestUpdateResult != null ? latestUpdateResult : UpdateChecker.getLastResult();
         boolean autoOn = OriginBackupStore.isAutoCheckUpdateEnabled(this);
         if (res != null && res.ok && res.hasUpdate) {
-            updateRowTrailingTv.setText("新版 v" + res.latestVersion);
+            updateRowTrailingTv.setText(L.f("v%1$s available", "يتوفر الإصدار %1$s", res.latestVersion));
             updateRowTrailingTv.setTextColor(pal.ok);
             updateRowTrailingTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            updateRowSubTv.setText("GitHub 已发布 v" + res.latestVersion + " · 点击查看更新说明并下载");
+            updateRowSubTv.setText(L.f("GitHub has released v%1$s \u00b7 Tap to view release notes and download", "نشر GitHub الإصدار %1$s \u00b7 اضغط لعرض ملاحظات الإصدار والتنزيل", res.latestVersion));
         } else {
             updateRowTrailingTv.setText("v" + AppMeta.VERSION_NAME);
             updateRowTrailingTv.setTextColor(pal.textSecondary);
             updateRowTrailingTv.setTypeface(Typeface.DEFAULT);
             if (res != null && res.ok) {
-                updateRowSubTv.setText("当前已是 GitHub 最新版 · 点击查看历史更新日志");
+                updateRowSubTv.setText(L.t("Latest GitHub version installed · Tap to view the changelog history", "أحدث إصدار من GitHub مثبّت · اضغط لعرض سجل التغييرات"));
             } else {
                 updateRowSubTv.setText(autoOn
-                        ? "启动时自动检查 GitHub 新版本 · 查看更新日志"
-                        : "已关闭自动检查 · 点击手动检查或查看更新日志");
+                        ? L.t("Checks GitHub for new versions at startup · View changelog", "يتحقق من GitHub بحثًا عن إصدارات جديدة عند البدء · عرض سجل التغييرات")
+                        : L.t("Automatic checks off · Tap to check manually or view the changelog", "التحقق التلقائي متوقف · اضغط للتحقق يدويًا أو عرض سجل التغييرات"));
             }
         }
     }
@@ -1818,7 +1817,7 @@ public final class MainActivity extends Activity {
                     requestAndTestRoot(false);
                 } else {
                     refreshAllState(mode == PrivMode.AUTO, false);
-                    showBanner(true, false, "提权模式已切换为 " + mode.title, mode.desc, null);
+                    showBanner(true, false, L.f("Privilege mode switched to %1$s", "تم تبديل وضع الصلاحيات إلى %1$s", mode.localizedTitle()), mode.localizedDesc(), null);
                 }
             }
 
@@ -1864,7 +1863,7 @@ public final class MainActivity extends Activity {
                 }
             }
         } catch (Throwable t) {
-            LogStore.err("申请 Shizuku 权限失败", t);
+            LogStore.err("Failed to request Shizuku permission", t);
             showShizukuMissingSheveryPrompt();
         }
     }
@@ -1882,7 +1881,7 @@ public final class MainActivity extends Activity {
                 new Runnable() {
                     @Override
                     public void run() {
-                        copyTextWithBanner("已复制 Shevery 仓库链接", AppMeta.SHEVERY_REPO_URL, "Shevery GitHub");
+                        copyTextWithBanner(L.t("Shevery repository link copied", "تم نسخ رابط مستودع Shevery"), AppMeta.SHEVERY_REPO_URL, "Shevery GitHub");
                     }
                 },
                 new Runnable() {
@@ -1897,8 +1896,8 @@ public final class MainActivity extends Activity {
 
     private void requestAndTestRoot(final boolean keepAutoOrSwitchRoot) {
         if (busy) return;
-        setBusy(true, "正在检测 Root 通道…");
-        showBanner(true, true, "正在申请并检测 Root 权限", "如弹出 Magisk 授权窗请点允许；KernelSU / APatch 需先在管理器内勾选", null);
+        setBusy(true, L.t("Checking Root channel…", "جارٍ فحص قناة Root…"));
+        showBanner(true, true, L.t("Requesting and checking Root access", "جارٍ طلب صلاحيات Root والتحقق منها"), L.t("If a Magisk prompt appears, tap Allow; for KernelSU / APatch, enable this app in their manager first", "إذا ظهرت مطالبة Magisk فاضغط «سماح»؛ وفي KernelSU / APatch فعّل هذا التطبيق من مديرهما أولًا"), null);
         worker.execute(new Runnable() {
             @Override
             public void run() {
@@ -1916,7 +1915,7 @@ public final class MainActivity extends Activity {
                     public void run() {
                         channelStatus = st;
                         sims = refreshed;
-                        setBusy(false, "立即应用掩埋");
+                        setBusy(false, L.t("Apply masking now", "تطبيق الإخفاء الآن"));
                         renderShizukuCard();
                         updatePrivModeRow();
                         renderSimTabs();
@@ -1939,35 +1938,37 @@ public final class MainActivity extends Activity {
         if (privModeTrailingTv == null || privModeSubTv == null) return;
         PrivMode mode = channelStatus.selectedMode;
         if (mode == PrivMode.ROOT) {
-            privModeTrailingTv.setText("原生 Root");
+            privModeTrailingTv.setText(L.t("Native Root", "Root الأصلي"));
             privModeSubTv.setText(channelStatus.rootGranted
-                    ? ("UID 0 直连已就绪" + (channelStatus.rootLabel.isEmpty() ? "" : (" · " + channelStatus.rootLabel)))
-                    : "点击申请超级用户授权或切换回 Shizuku");
+                    ? (channelStatus.rootLabel.isEmpty()
+                            ? L.t("UID 0 direct connection ready", "الاتصال المباشر UID 0 جاهز")
+                            : L.f("UID 0 direct connection ready \u00b7 %1$s", "الاتصال المباشر UID 0 جاهز \u00b7 %1$s", channelStatus.rootLabel))
+                    : L.t("Tap to request superuser access or switch back to Shizuku", "اضغط لطلب صلاحيات المستخدم الفائق أو العودة إلى Shizuku"));
         } else if (mode == PrivMode.SHIZUKU) {
             privModeTrailingTv.setText("Shizuku");
             privModeSubTv.setText(channelStatus.isShizukuActive()
-                    ? "免 Root Shizuku 通道运行中"
-                    : "仅使用 Shizuku 免 Root 通道");
+                    ? L.t("Root-free Shizuku channel is running", "قناة Shizuku دون Root تعمل")
+                    : L.t("Uses only the root-free Shizuku channel", "يستخدم قناة Shizuku دون Root فقط"));
         } else {
-            String active = channelStatus.isRootActive() ? "自动 · Root"
-                    : (channelStatus.isShizukuActive() ? "自动 · Shizuku" : "智能自动");
+            String active = channelStatus.isRootActive() ? L.t("Auto · Root", "تلقائي · Root")
+                    : (channelStatus.isShizukuActive() ? L.t("Auto · Shizuku", "تلقائي · Shizuku") : L.t("Smart auto", "تلقائي ذكي"));
             privModeTrailingTv.setText(active);
             privModeSubTv.setText(channelStatus.isReady()
-                    ? ("当前已自动路由至 " + channelStatus.activeShortLabel() + " 通道")
-                    : "自动识别 Shizuku 与原生 Root，点击手动切换");
+                    ? L.f("Automatically routed to the %1$s channel", "تم التوجيه تلقائيًا إلى قناة %1$s", channelStatus.activeShortLabel())
+                    : L.t("Detects Shizuku and native Root automatically; tap to switch manually", "يكتشف Shizuku وRoot الأصلي تلقائيًا؛ اضغط للتبديل يدويًا"));
         }
     }
 
     private void triggerManualAutoRestoreCheck() {
         if (busy) return;
         if (!channelStatus.isReady()) {
-            showBanner(false, false, "提权通道尚未就绪",
+            showBanner(false, false, L.t("Privilege channel not ready yet", "قناة الصلاحيات غير جاهزة بعد"),
                     channelStatus.selectedMode == PrivMode.ROOT
-                            ? "请先授予 Root 超级用户权限后再检测恢复"
-                            : "请先启动 Shizuku 或授权原生 Root 后再检测恢复", null);
+                            ? L.t("Grant Root superuser access first, then check restore again", "امنح صلاحيات المستخدم الفائق Root أولًا، ثم تحقق من الاستعادة مجددًا")
+                            : L.t("Start Shizuku or authorize native Root first, then check restore again", "شغّل Shizuku أو فوّض Root الأصلي أولًا، ثم تحقق من الاستعادة مجددًا"), null);
             return;
         }
-        setBusy(true, "正在检测并恢复…");
+        setBusy(true, L.t("Checking and restoring…", "جارٍ الفحص والاستعادة…"));
         worker.execute(new Runnable() {
             @Override
             public void run() {
@@ -1978,14 +1979,14 @@ public final class MainActivity extends Activity {
                     @Override
                     public void run() {
                         sims = refreshed;
-                        setBusy(false, "立即应用掩埋");
+                        setBusy(false, L.t("Apply masking now", "تطبيق الإخفاء الآن"));
                         renderSimTabs();
                         renderRadarCard();
                         updateAutoRestoreSub();
                         if (out.status == AutoRestoreManager.RunOutcome.STATUS_ALREADY_CLEAN) {
-                            showBanner(true, false, "所有守护卡槽均正常生效", "无需重复写入，当前隐蔽配置完整", null);
+                            showBanner(true, false, L.t("All guarded slots are active and healthy", "جميع الفتحات المحمية مفعّلة وسليمة"), L.t("No rewrite needed; the current masking configuration is complete", "لا حاجة لإعادة الكتابة؛ إعدادات الإخفاء الحالية مكتملة"), null);
                         } else if (out.status == AutoRestoreManager.RunOutcome.STATUS_SKIPPED_NO_PROFILES) {
-                            showBanner(true, true, "尚未加入任何守护卡槽", "先点击底部「立即应用掩埋」即可自动加入重启守护", null);
+                            showBanner(true, true, L.t("No guarded slots yet", "لا توجد فتحات محمية بعد"), L.t("Tap “Apply masking now” at the bottom first to add this slot to restart protection automatically", "اضغط أولًا «تطبيق الإخفاء الآن» في الأسفل لإضافة هذه الفتحة إلى حماية إعادة التشغيل تلقائيًا"), null);
                         } else if (out.result != null) {
                             lastResult = out.result;
                             showBanner(out.result.ok, out.result.partial, out.result.title,
@@ -2000,21 +2001,21 @@ public final class MainActivity extends Activity {
     private void updateAutoRestoreSub() {
         if (autoRestoreSubTv == null) return;
         if (!autoRestoreEnabled) {
-            autoRestoreSubTv.setText("已关闭 · 点此查看重启机制说明");
+            autoRestoreSubTv.setText(L.t("Off · Tap to see how restart restore works", "متوقف · اضغط لمعرفة كيفية عمل الاستعادة بعد إعادة التشغيل"));
             return;
         }
         List<OriginBackupStore.ActiveProfile> profiles = OriginBackupStore.getAllActiveProfiles(this);
         if (profiles.isEmpty()) {
-            autoRestoreSubTv.setText("应用后自动加入守护 · 点此查看自启设置");
+            autoRestoreSubTv.setText(L.t("Added to protection automatically after applying · Tap to view autostart settings", "تُضاف إلى الحماية تلقائيًا بعد التطبيق · اضغط لعرض إعدادات التشغيل التلقائي"));
             return;
         }
-        StringBuilder sb = new StringBuilder("已守护 ");
+        StringBuilder sb = new StringBuilder();
         for (int i = 0; i < profiles.size(); i++) {
-            if (i > 0) sb.append(" · ");
+            if (i > 0) sb.append(" \u00b7 ");
             sb.append(profiles.get(i).shortLabel());
         }
-        sb.append(" · 点此设置自启");
-        autoRestoreSubTv.setText(sb.toString());
+        autoRestoreSubTv.setText(L.f("Guarding %1$s \u00b7 Tap to set up autostart",
+                "الحماية مفعّلة لـ %1$s \u00b7 اضغط لإعداد التشغيل التلقائي", sb.toString()));
     }
 
     private TextView makeSectionHeader(String text, int topMarginDp) {
@@ -2027,7 +2028,7 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(topMarginDp);
         lp.bottomMargin = dp(7);
-        lp.leftMargin = dp(12);
+        lp.setMarginStart(dp(12));
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -2037,7 +2038,7 @@ public final class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(56));
-        row.setPadding(dp(15), dp(10.5f), dp(14), dp(10.5f));
+        row.setPaddingRelative(dp(15), dp(10.5f), dp(14), dp(10.5f));
         if (onClick != null) {
             row.setBackground(UiKit.rippleInsetRow(this, pal, topRadDp, botRadDp));
             row.setOnClickListener(onClick);
@@ -2082,7 +2083,7 @@ public final class MainActivity extends Activity {
         tv.setTextColor(pal.textSecondary);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(8);
+        lp.setMarginStart(dp(8));
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -2090,8 +2091,9 @@ public final class MainActivity extends Activity {
     private ImageView makeChevronRight() {
         ImageView iv = new ImageView(this);
         iv.setImageDrawable(AppleIcons.make(this, AppleIcons.Kind.CHEVRON_RIGHT, pal.textHint, 15, 1.95f));
+        if (L.isRtl()) iv.setScaleX(-1f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(16), dp(16));
-        lp.leftMargin = dp(5);
+        lp.setMarginStart(dp(5));
         iv.setLayoutParams(lp);
         return iv;
     }
@@ -2153,17 +2155,17 @@ public final class MainActivity extends Activity {
         boolean broadnet = isSelectedOrAnyBroadnetSim();
         if (deepStealthMode) {
             if (broadnet) {
-                deepModeDescTv.setText("已启用 4 层全掩埋（同步改写 MCC/MNC 与 CarrierId）。提醒：当前检测到中国广电卡，深度覆写期间 5G 将降级为 4G，关闭深度模式或还原后即可恢复 5G。");
+                deepModeDescTv.setText(L.t("4-layer full masking is on (MCC/MNC and CarrierId are rewritten too). Note: a China Broadnet SIM was detected, so 5G will drop to 4G while the deep override is active; turning deep mode off or restoring brings 5G back.", "الإخفاء الكامل بأربع طبقات مفعّل (تُعاد كتابة MCC/MNC وCarrierId أيضًا). ملاحظة: تم اكتشاف شريحة China Broadnet، لذا ستنخفض 5G إلى 4G أثناء التجاوز العميق؛ وإيقاف الوضع العميق أو الاستعادة يعيد 5G."));
                 deepModeDescTv.setTextColor(pal.warn);
             } else {
-                deepModeDescTv.setText("已启用 4 层全掩埋：同步修改 SIM MCC/MNC、CarrierId、国家码、运营商名与防漫游状态（推荐）。");
+                deepModeDescTv.setText(L.t("4-layer full masking is on: SIM MCC/MNC, CarrierId, country code, carrier name and anti-roaming state are changed together (recommended).", "الإخفاء الكامل بأربع طبقات مفعّل: يتم تغيير MCC/MNC للشريحة وCarrierId ورمز الدولة واسم المشغّل وحالة منع التجوال معًا (موصى به)."));
                 deepModeDescTv.setTextColor(pal.textHint);
             }
         } else {
             if (broadnet) {
-                deepModeDescTv.setText("兼容模式：保留中国广电原始 MCC/MNC（不降级 5G），仅修改国家码、运营商名称与防漫游。");
+                deepModeDescTv.setText(L.t("Compatibility mode: keeps China Broadnet's original MCC/MNC (5G is not downgraded) and only changes the country code, carrier name and anti-roaming state.", "وضع التوافق: يحتفظ بـ MCC/MNC الأصلي لـ China Broadnet (لا تنخفض 5G) ويغيّر فقط رمز الدولة واسم المشغّل وحالة منع التجوال."));
             } else {
-                deepModeDescTv.setText("兼容模式：仅修改国家码、运营商名称与防漫游（保留原始 MCC/MNC，确保蜂窝 APN 与 5G 零影响）。");
+                deepModeDescTv.setText(L.t("Compatibility mode: only changes the country code, carrier name and anti-roaming state (the original MCC/MNC is kept, so cellular APN and 5G are completely unaffected).", "وضع التوافق: يغيّر فقط رمز الدولة واسم المشغّل وحالة منع التجوال (يبقى MCC/MNC الأصلي، فلا تتأثر APN الخلوية و5G إطلاقًا)."));
             }
             deepModeDescTv.setTextColor(pal.textHint);
         }
@@ -2183,24 +2185,24 @@ public final class MainActivity extends Activity {
         String flag = RegionCatalog.flagForCode(draftIso);
         regionFlagBadgeTv.setText(flag);
         if (r != null) {
-            regionTrailingTv.setText(r.zhName + " " + r.code);
-            regionSubTv.setText(r.enName + " · ISO " + r.code.toLowerCase(Locale.ROOT));
+            regionTrailingTv.setText(r.displayName() + " " + r.code);
+            regionSubTv.setText("ISO " + r.code.toLowerCase(Locale.ROOT));
         } else if (!draftIso.isEmpty()) {
             regionTrailingTv.setText(draftIso);
-            regionSubTv.setText("自定义 2 位 ISO 国家码");
+            regionSubTv.setText(L.t("Custom 2-letter ISO country code", "رمز دولة ISO مخصص من حرفين"));
         } else {
-            regionTrailingTv.setText("未选择");
-            regionSubTv.setText("点击搜索或快速选择");
+            regionTrailingTv.setText(L.t("Not selected", "غير محدد"));
+            regionSubTv.setText(L.t("Tap to search or quick-pick", "اضغط للبحث أو الاختيار السريع"));
         }
 
         if (!draftCarrier.isEmpty()) {
             carrierTrailingTv.setText(draftCarrier);
             carrierSubTv.setText(draftMccMnc.isEmpty()
-                    ? "仅覆写运营商名称"
+                    ? L.t("Overrides the carrier name only", "يتجاوز اسم المشغّل فقط")
                     : ("MCC/MNC " + draftMccMnc + " · " + (draftShortName.isEmpty() ? draftCarrier : draftShortName)));
         } else {
-            carrierTrailingTv.setText("不修改");
-            carrierSubTv.setText("点击选择预设运营商或手动填写");
+            carrierTrailingTv.setText(L.t("No change", "دون تغيير"));
+            carrierSubTv.setText(L.t("Tap to pick a preset carrier or enter one manually", "اضغط لاختيار مشغّل معدّ مسبقًا أو إدخاله يدويًا"));
         }
     }
 
@@ -2222,7 +2224,7 @@ public final class MainActivity extends Activity {
                     OriginBackupStore.backupIfAbsent(MainActivity.this, info);
                 }
 
-                // 检测是否存在重启后配置失效的守护卡槽（严格遵守 SIM 就绪、冷却窗口与本轮开机熔断保护）
+                // Detect guarded slots whose configuration was lost on restart (respecting SIM readiness, cooldown window and this-boot circuit breaker)
                 boolean hasDrifted = false;
                 if (status.isReady() && autoRestoreEnabled && !busy && !autoRestoreAttempted
                         && !AutoRestoreManager.isInCooldown(MainActivity.this)) {
@@ -2273,8 +2275,8 @@ public final class MainActivity extends Activity {
 
     private void executeForegroundAutoRestore() {
         if (isFinishing() || isDestroyed() || worker.isShutdown()) return;
-        setBusy(true, "检测到重启失效，自动恢复中…");
-        showBanner(true, true, "检测到 SIM 配置因重启清空", "正在自动恢复上次守护的掩埋配置…", null);
+        setBusy(true, L.t("Restart reset detected, auto-restoring…", "تم اكتشاف إعادة تعيين بعد إعادة التشغيل، جارٍ الاستعادة التلقائية…"));
+        showBanner(true, true, L.t("SIM configuration was cleared by a restart", "تم مسح إعدادات الشريحة بسبب إعادة التشغيل"), L.t("Automatically restoring the last guarded masking configuration…", "جارٍ استعادة إعدادات الإخفاء المحمية الأخيرة تلقائيًا…"), null);
         worker.execute(new Runnable() {
             @Override
             public void run() {
@@ -2286,7 +2288,7 @@ public final class MainActivity extends Activity {
                     public void run() {
                         if (isFinishing() || isDestroyed()) return;
                         sims = refreshed;
-                        setBusy(false, "立即应用掩埋");
+                        setBusy(false, L.t("Apply masking now", "تطبيق الإخفاء الآن"));
                         renderSimTabs();
                         renderRadarCard();
                         updateAutoRestoreSub();
@@ -2344,58 +2346,65 @@ public final class MainActivity extends Activity {
         boolean showSheveryBar = !st.shizukuGranted && !st.isRootActive();
         if (st.isRootActive()) {
             shizukuDot.setBackground(UiKit.circle(pal.ok));
-            shizukuTitleTv.setText("原生 Root 提权通道正常");
-            String mgr = st.rootLabel.isEmpty() ? "UID 0 直连" : st.rootLabel;
-            shizukuSubTv.setText(mgr + " · 免 Shizuku 免重启 · 点击切换模式");
-            shizukuReadyTag.setText("Root 就绪");
+            shizukuTitleTv.setText(L.t("Native Root privilege channel is healthy", "قناة صلاحيات Root الأصلية سليمة"));
+            String mgr = st.rootLabel.isEmpty() ? L.t("UID 0 direct", "اتصال مباشر UID 0") : st.rootLabel;
+            shizukuSubTv.setText(L.f("%1$s \u00b7 No Shizuku, no reboot \u00b7 Tap to switch mode",
+                    "%1$s \u00b7 دون Shizuku ودون إعادة تشغيل \u00b7 اضغط لتبديل الوضع", mgr));
+            shizukuReadyTag.setText(L.t("Root ready", "Root جاهز"));
             shizukuReadyTag.setVisibility(View.VISIBLE);
             shizukuActionBtn.setVisibility(View.GONE);
             shizukuCard.setBackground(UiKit.appleCard(this, pal));
         } else if (st.isShizukuActive()) {
             shizukuDot.setBackground(UiKit.circle(pal.ok));
-            shizukuTitleTv.setText("Shizuku 提权通道正常");
-            shizukuSubTv.setText("免重启 4 层覆写 · 实时回读 · 点击切换 Root");
+            shizukuTitleTv.setText(L.t("Shizuku privilege channel is healthy", "قناة صلاحيات Shizuku سليمة"));
+            shizukuSubTv.setText(L.t("Reboot-free 4-layer override · Live read-back · Tap to switch to Root", "تجاوز بأربع طبقات دون إعادة تشغيل · قراءة لحظية · اضغط للتبديل إلى Root"));
             shizukuReadyTag.setText("Shizuku");
             shizukuReadyTag.setVisibility(View.VISIBLE);
             shizukuActionBtn.setVisibility(View.GONE);
             shizukuCard.setBackground(UiKit.appleCard(this, pal));
         } else if (st.selectedMode == PrivMode.ROOT) {
             shizukuDot.setBackground(UiKit.circle(st.suBinaryPresent ? pal.warn : pal.err));
-            shizukuTitleTv.setText(st.suBinaryPresent ? "Root 等待授权" : "未检测到 Root 权限");
-            String mgrHint = st.rootLabel.isEmpty() ? "" : ("（" + st.rootLabel + "）");
+            shizukuTitleTv.setText(st.suBinaryPresent ? L.t("Root waiting for authorization", "Root بانتظار التفويض") : L.t("No Root access detected", "لم يتم اكتشاف صلاحيات Root"));
             shizukuSubTv.setText(st.suBinaryPresent
-                    ? ("已识别 Root 环境" + mgrHint + " · 点右侧授权，KSU/APatch 需管理器内勾选")
-                    : "设备未获取 su 权限 · 点此可切回 Shizuku 或使用 Shevery");
+                    ? (st.rootLabel.isEmpty()
+                            ? L.t("Root environment detected \u00b7 Tap Authorize on the side; KernelSU/APatch must be enabled in their manager",
+                                    "تم اكتشاف بيئة Root \u00b7 اضغط \u00abتفويض\u00bb في الجانب؛ ويجب تفعيل KernelSU/APatch من مديرهما")
+                            : L.f("Root environment detected (%1$s) \u00b7 Tap Authorize on the side; KernelSU/APatch must be enabled in their manager",
+                                    "تم اكتشاف بيئة Root (%1$s) \u00b7 اضغط \u00abتفويض\u00bb في الجانب؛ ويجب تفعيل KernelSU/APatch من مديرهما", st.rootLabel))
+                    : L.t("No su access on this device \u00b7 Tap to switch back to Shizuku or use Shevery",
+                            "لا توجد صلاحيات su على هذا الجهاز \u00b7 اضغط للعودة إلى Shizuku أو استخدام Shevery"));
             shizukuReadyTag.setVisibility(View.GONE);
-            shizukuActionBtn.setText(st.suBinaryPresent ? "授权 Root" : "重试 Root");
+            shizukuActionBtn.setText(st.suBinaryPresent ? L.t("Authorize Root", "تفويض Root") : L.t("Retry Root", "إعادة محاولة Root"));
             shizukuActionBtn.setVisibility(View.VISIBLE);
             shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp,
                     st.suBinaryPresent ? pal.warn : pal.err, 1.0f));
         } else if (st.shizukuBinderReady) {
             shizukuDot.setBackground(UiKit.circle(pal.warn));
-            shizukuTitleTv.setText("Shizuku 等待授权");
-            shizukuSubTv.setText("授予权限后即可无痕修改 SIM · 点此可切 Root");
+            shizukuTitleTv.setText(L.t("Shizuku waiting for authorization", "Shizuku بانتظار التفويض"));
+            shizukuSubTv.setText(L.t("Grant permission to modify the SIM tracelessly · Tap to switch to Root", "امنح الإذن لتعديل الشريحة دون أثر · اضغط للتبديل إلى Root"));
             shizukuReadyTag.setVisibility(View.GONE);
-            shizukuActionBtn.setText("立即授权");
+            shizukuActionBtn.setText(L.t("Authorize now", "التفويض الآن"));
             shizukuActionBtn.setVisibility(View.VISIBLE);
             shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp, pal.warn, 1.0f));
         } else if (st.selectedMode == PrivMode.AUTO && st.suBinaryPresent) {
             shizukuDot.setBackground(UiKit.circle(pal.warn));
-            shizukuTitleTv.setText("检测到 Root 环境" + (st.rootLabel.isEmpty() ? "" : (" · " + st.rootLabel)));
-            shizukuSubTv.setText("可一键授权原生 Root 免 Shizuku，或使用下方 Shevery");
+            shizukuTitleTv.setText(st.rootLabel.isEmpty()
+                    ? L.t("Root environment detected", "تم اكتشاف بيئة Root")
+                    : L.f("Root environment detected \u00b7 %1$s", "تم اكتشاف بيئة Root \u00b7 %1$s", st.rootLabel));
+            shizukuSubTv.setText(L.t("Authorize native Root in one tap without Shizuku, or use Shevery below", "فوّض Root الأصلي بضغطة واحدة دون Shizuku، أو استخدم Shevery في الأسفل"));
             shizukuReadyTag.setVisibility(View.GONE);
-            shizukuActionBtn.setText("启用 Root");
+            shizukuActionBtn.setText(L.t("Enable Root", "تفعيل Root"));
             shizukuActionBtn.setVisibility(View.VISIBLE);
             shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp, pal.warn, 1.0f));
         } else {
             shizukuDot.setBackground(UiKit.circle(pal.err));
-            shizukuTitleTv.setText("未检测到 Shizuku / Root 权限");
+            shizukuTitleTv.setText(L.t("No Shizuku / Root access detected", "لم يتم اكتشاف صلاحيات Shizuku / Root"));
             shizukuSubTv.setText(autoRestoreEnabled && OriginBackupStore.hasAnyActiveProfile(this)
-                    ? "启动 Shizuku / Shevery 或授权 Root 后将自动恢复配置"
-                    : "请安装启动 Shizuku / Shevery，或点此切换原生 Root");
+                    ? L.t("Start Shizuku / Shevery or authorize Root and the configuration will be restored automatically", "شغّل Shizuku / Shevery أو فوّض Root وستتم استعادة الإعدادات تلقائيًا")
+                    : L.t("Install and start Shizuku / Shevery, or tap here to switch to native Root", "ثبّت وشغّل Shizuku / Shevery، أو اضغط هنا للتبديل إلى Root الأصلي"));
             shizukuReadyTag.setVisibility(View.GONE);
             boolean hasShizuku = AutoRestoreManager.buildShizukuLaunchIntent(this) != null;
-            shizukuActionBtn.setText(hasShizuku ? "启动服务" : "切换模式");
+            shizukuActionBtn.setText(hasShizuku ? L.t("Start service", "بدء الخدمة") : L.t("Switch mode", "تبديل الوضع"));
             shizukuActionBtn.setVisibility(View.VISIBLE);
             shizukuCard.setBackground(UiKit.roundRect(this, pal.surface, pal.cardRadiusDp, pal.err, 1.0f));
         }
@@ -2409,7 +2418,7 @@ public final class MainActivity extends Activity {
         if (sims.isEmpty()) {
             simTabsContainer.setVisibility(View.VISIBLE);
             TextView empty = new TextView(this);
-            empty.setText("未检测到活跃 SIM 卡槽，请确认已插卡并就绪提权通道");
+            empty.setText(L.t("No active SIM slot detected. Make sure a SIM is inserted and the privilege channel is ready", "لم يتم اكتشاف فتحة شريحة نشطة. تأكد من إدخال شريحة وجاهزية قناة الصلاحيات"));
             empty.setTextSize(13f);
             empty.setTextColor(pal.textHint);
             empty.setGravity(Gravity.CENTER);
@@ -2419,7 +2428,7 @@ public final class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return;
         }
-        // 单卡时直接隐去多余切换条，让 Hero 卡更纯粹聚焦！
+        // With a single SIM, hide the switcher bar so the hero card stays focused
         if (sims.size() == 1) {
             simTabsContainer.setVisibility(View.GONE);
             return;
@@ -2462,9 +2471,9 @@ public final class MainActivity extends Activity {
         if (sim == null) {
             stealthRingView.setScore(0, 6);
             radarHeaderFlagTv.setText("\uD83D\uDCF5");
-            radarHeaderTitleTv.setText("暂无可检测 SIM 卡");
-            radarHeaderMetaTv.setText("插入 SIM 卡并就绪 Root / Shizuku 后自动扫描");
-            radarScoreBadgeTv.setText("未就绪");
+            radarHeaderTitleTv.setText(L.t("No SIM available to inspect", "لا توجد شريحة متاحة للفحص"));
+            radarHeaderMetaTv.setText(L.t("Insert a SIM and get Root / Shizuku ready; scanning then runs automatically", "أدخل شريحة وجهّز Root / Shizuku؛ وسيعمل الفحص تلقائيًا"));
+            radarScoreBadgeTv.setText(L.t("Not ready", "غير جاهز"));
             radarScoreBadgeTv.setTextColor(pal.textHint);
             radarScoreBadgeTv.setBackground(UiKit.roundRect(this, pal.surfaceAlt, 999, 0, 0));
             radarHintTv.setVisibility(View.GONE);
@@ -2485,15 +2494,15 @@ public final class MainActivity extends Activity {
         if (score >= 6) {
             badgeColor = pal.ok;
             badgeBg = pal.okSoft;
-            badgeText = "● 无痕隐蔽 " + score + "/6";
+            badgeText = L.f("\u25cf Fully masked %1$d/6", "\u25cf مخفي تمامًا %1$d/6", score);
         } else if (score >= 4) {
             badgeColor = pal.warn;
             badgeBg = pal.warnSoft;
-            badgeText = "● 部分掩埋 " + score + "/6";
+            badgeText = L.f("\u25cf Partially masked %1$d/6", "\u25cf إخفاء جزئي %1$d/6", score);
         } else {
             badgeColor = pal.err;
             badgeBg = pal.errSoft;
-            badgeText = "● 特征暴露 " + score + "/6";
+            badgeText = L.f("\u25cf Traits exposed %1$d/6", "\u25cf السمات مكشوفة %1$d/6", score);
         }
         radarScoreBadgeTv.setText(badgeText);
         radarScoreBadgeTv.setTextColor(badgeColor);
@@ -2518,12 +2527,12 @@ public final class MainActivity extends Activity {
         }
 
         addRadarPair(
-                "SIM 国家码", fmt(sim.simCountryIso.toUpperCase(Locale.ROOT)), isoClean ? pal.ok : pal.err, null,
+                L.t("SIM country code", "رمز دولة الشريحة"), fmt(sim.simCountryIso.toUpperCase(Locale.ROOT)), isoClean ? pal.ok : pal.err, null,
                 "MCC / MNC", fmt(sim.simOperator), opClean ? pal.ok : pal.err, null,
                 true
         );
         addRadarPair(
-                "SIM 运营商名", fmt(sim.simOperatorName), simNameClean ? pal.ok : pal.err, null,
+                L.t("SIM carrier name", "اسم مشغّل الشريحة"), fmt(sim.simOperatorName), simNameClean ? pal.ok : pal.err, null,
                 "Carrier ID", cidDisplay, cidClean ? pal.ok : pal.err, null,
                 true
         );
@@ -2540,23 +2549,23 @@ public final class MainActivity extends Activity {
         } : null;
 
         addRadarPair(
-                netClickable ? "网络显示名 · 排查 ›" : "网络显示名", fmt(sim.networkOperatorName), netNameClean ? pal.ok : pal.warn, netClick,
-                "卡槽显示名", fmt(sim.subDisplayName), dispClean ? pal.ok : pal.warn, null,
+                netClickable ? L.t("Network display name · Troubleshoot ›", "اسم عرض الشبكة · استكشاف الأخطاء ›") : L.t("Network display name", "اسم عرض الشبكة"), fmt(sim.networkOperatorName), netNameClean ? pal.ok : pal.warn, netClick,
+                L.t("Slot display name", "اسم عرض الفتحة"), fmt(sim.subDisplayName), dispClean ? pal.ok : pal.warn, null,
                 true
         );
         addRadarPair(
-                "漫游状态", sim.isNetworkRoaming ? "漫游 (已暴露)" : "本地归属", roamClean ? pal.ok : pal.warn, null,
-                "蜂窝基站", fmt(sim.networkCountryIso.toUpperCase(Locale.ROOT)) + " / " + fmt(sim.networkOperator),
+                L.t("Roaming state", "حالة التجوال"), sim.isNetworkRoaming ? L.t("Roaming (exposed)", "تجوال (مكشوف)") : L.t("Home network", "الشبكة المحلية"), roamClean ? pal.ok : pal.warn, null,
+                L.t("Cellular tower", "برج الاتصال الخلوي"), fmt(sim.networkCountryIso.toUpperCase(Locale.ROOT)) + " / " + fmt(sim.networkOperator),
                 towerClean ? pal.ok : pal.textHint, null,
                 false
         );
 
         if (!towerClean) {
             radarHintTv.setVisibility(View.VISIBLE);
-            radarHintTv.setText("SIM 6 项核心身份均可无痕掩埋；「蜂窝基站」由当前物理信号塔广播，若需连基站项清零可开启「飞行模式 + Wi-Fi」。");
+            radarHintTv.setText(L.t("All 6 core SIM identity fields can be masked tracelessly; the “cellular tower” field is broadcast by the physical tower you are connected to — to clear even that, turn on Airplane mode + Wi-Fi.", "يمكن إخفاء حقول هوية الشريحة الستة الأساسية دون أثر؛ أما حقل «برج الاتصال الخلوي» فيبثه البرج الفعلي المتصل به — ولمسحه أيضًا فعّل وضع الطيران + Wi-Fi."));
         } else {
             radarHintTv.setVisibility(View.VISIBLE);
-            radarHintTv.setText("当前蜂窝基站无异常地区特征，所有 SIM 与网络字段均处于纯净状态。");
+            radarHintTv.setText(L.t("The current cellular tower shows no unusual region traits; all SIM and network fields are in a clean state.", "لا يُظهر برج الاتصال الخلوي الحالي أي سمات منطقة غير معتادة؛ وجميع حقول الشريحة والشبكة في حالة نظيفة."));
         }
         updateDeepModeDesc();
     }
@@ -2574,7 +2583,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout cell1 = makeRadarCell(k1, v1, c1, click1);
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        lp1.rightMargin = dp(9);
+        lp1.setMarginEnd(dp(9));
         row.addView(cell1, lp1);
 
         LinearLayout cell2 = makeRadarCell(k2, v2, c2, click2);
@@ -2602,7 +2611,7 @@ public final class MainActivity extends Activity {
         View dot = new View(this);
         dot.setBackground(UiKit.circle(dotColor));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(6), dp(6));
-        dLp.rightMargin = dp(6);
+        dLp.setMarginEnd(dp(6));
         top.addView(dot, dLp);
 
         TextView kTv = new TextView(this);
@@ -2660,20 +2669,20 @@ public final class MainActivity extends Activity {
                     showShizukuMissingSheveryPrompt();
                 }
             } else {
-                showBanner(false, false, "提权通道尚未就绪",
+                showBanner(false, false, L.t("Privilege channel not ready yet", "قناة الصلاحيات غير جاهزة بعد"),
                         channelStatus.selectedMode == PrivMode.ROOT
-                                ? "请先授予 Root 超级用户权限后再试"
-                                : "请先启动并授权 Shizuku，或点击顶部卡片启用原生 Root 模式", null);
+                                ? L.t("Grant Root superuser access first, then try again", "امنح صلاحيات المستخدم الفائق Root أولًا، ثم حاول مجددًا")
+                                : L.t("Start and authorize Shizuku first, or tap the card at the top to enable native Root mode", "شغّل Shizuku وفوّضه أولًا، أو اضغط البطاقة في الأعلى لتفعيل وضع Root الأصلي"), null);
             }
             return;
         }
         final SimAuditInfo targetSim = getSelectedSim();
         if (targetSim == null) {
-            showBanner(false, false, "未选择有效 SIM 卡", "请先确认设备已识别到 SIM 卡", null);
+            showBanner(false, false, L.t("No valid SIM selected", "لم يتم تحديد شريحة صالحة"), L.t("Make sure the device has recognized a SIM first", "تأكد أولًا من أن الجهاز تعرّف على شريحة"), null);
             return;
         }
 
-        // 中国广电用户首次以「深度无痕模式」应用前，弹窗提醒 5G 会降级为 4G
+        // Before a China Broadnet user first applies with deep stealth mode, warn that 5G drops to 4G
         if (deepStealthMode && isBroadnetSim(targetSim) && !broadnetDeepConfirmedSubs.contains(targetSim.subId)) {
             NoticeDialogs.showBroadnet5gWarningDialog(
                     MainActivity.this,
@@ -2710,9 +2719,10 @@ public final class MainActivity extends Activity {
         final String shortName = draftShortName;
         final String mccMnc = draftMccMnc;
 
-        setBusy(true, "正在应用掩埋…");
-        showBanner(true, true, "正在写入掩埋配置",
-                "目标 " + iso + " · " + carrier + (deep && !mccMnc.isEmpty() ? (" (" + mccMnc + ")") : ""), null);
+        setBusy(true, L.t("Applying masking…", "جارٍ تطبيق الإخفاء…"));
+        showBanner(true, true, L.t("Writing masking configuration", "جارٍ كتابة إعدادات الإخفاء"),
+                L.f("Target %1$s \u00b7 %2$s%3$s", "الهدف %1$s \u00b7 %2$s%3$s", iso, carrier,
+                        deep && !mccMnc.isEmpty() ? (" (" + mccMnc + ")") : ""), null);
 
         worker.execute(new Runnable() {
             @Override
@@ -2724,7 +2734,7 @@ public final class MainActivity extends Activity {
                     @Override
                     public void run() {
                         sims = refreshed;
-                        setBusy(false, "立即应用掩埋");
+                        setBusy(false, L.t("Apply masking now", "تطبيق الإخفاء الآن"));
                         renderSimTabs();
                         renderRadarCard();
                         updateAutoRestoreSub();
@@ -2735,7 +2745,7 @@ public final class MainActivity extends Activity {
                                 ? HapticFeedbackConstants.CONFIRM
                                 : HapticFeedbackConstants.REJECT);
 
-                        // 更改后检测「网络显示名」是否未能更改，如未更改则弹出解决方法与影响说明弹窗
+                        // After applying, check whether the network display name failed to change; if so, show the fix/impact dialog
                         if (res.ok && !carrier.isEmpty() && !isFinishing() && !isDestroyed()) {
                             SimAuditInfo afterSim = null;
                             for (SimAuditInfo s : refreshed) {
@@ -2767,10 +2777,10 @@ public final class MainActivity extends Activity {
                     showShizukuMissingSheveryPrompt();
                 }
             } else {
-                showBanner(false, false, "提权通道尚未就绪",
+                showBanner(false, false, L.t("Privilege channel not ready yet", "قناة الصلاحيات غير جاهزة بعد"),
                         channelStatus.selectedMode == PrivMode.ROOT
-                                ? "请先授予 Root 超级用户权限"
-                                : "请先启动并授权 Shizuku，或启用原生 Root 模式", null);
+                                ? L.t("Grant Root superuser access first", "امنح صلاحيات المستخدم الفائق Root أولًا")
+                                : L.t("Start and authorize Shizuku first, or enable native Root mode", "شغّل Shizuku وفوّضه أولًا، أو فعّل وضع Root الأصلي"), null);
             }
             return;
         }
@@ -2780,14 +2790,17 @@ public final class MainActivity extends Activity {
         OriginBackupStore.OriginSnapshot snap = OriginBackupStore.getBackup(this, targetSim.subId);
         String origName = snap.getBestOriginalName();
         String msg = origName.isEmpty()
-                ? "将清空该卡槽的全部 CarrierConfig 与品牌覆写，并无损恢复原始 MCC/MNC 与卡槽名称。"
-                : ("将清空该卡槽的全部 CarrierConfig 与品牌覆写，并还原为进入应用时记录的原始名称「" + origName + "」与原始 MCC/MNC。");
+                ? L.t("This clears all CarrierConfig and branding overrides for this slot and losslessly restores the original MCC/MNC and slot name.",
+                        "سيؤدي هذا إلى مسح جميع تجاوزات CarrierConfig والعلامة لهذه الفتحة واستعادة MCC/MNC الأصلي واسم الفتحة دون فقدان.")
+                : L.f("This clears all CarrierConfig and branding overrides for this slot and restores the original name \u201c%1$s\u201d recorded when the app was first opened, along with the original MCC/MNC.",
+                        "سيؤدي هذا إلى مسح جميع تجاوزات CarrierConfig والعلامة لهذه الفتحة واستعادة الاسم الأصلي \u00ab%1$s\u00bb المسجّل عند فتح التطبيق لأول مرة، مع MCC/MNC الأصلي.",
+                        origName);
 
         LogSheet.showConfirmDialog(
                 this,
-                "还原 SIM " + targetSim.getSlotNumber() + " 原始配置？",
+                L.f("Restore SIM %1$d to its original configuration?", "استعادة إعدادات الشريحة %1$d الأصلية؟", targetSim.getSlotNumber()),
                 msg,
-                "确认还原",
+                L.t("Confirm restore", "تأكيد الاستعادة"),
                 true,
                 new Runnable() {
                     @Override
@@ -2799,8 +2812,8 @@ public final class MainActivity extends Activity {
     }
 
     private void executeReset(final SimAuditInfo targetSim) {
-        setBusy(true, "正在还原原始配置…");
-        showBanner(true, true, "正在还原 SIM " + targetSim.getSlotNumber(), "清空全部伪装覆写中…", null);
+        setBusy(true, L.t("Restoring original configuration…", "جارٍ استعادة الإعدادات الأصلية…"));
+        showBanner(true, true, L.f("Restoring SIM %1$d", "جارٍ استعادة الشريحة %1$d", targetSim.getSlotNumber()), L.t("Clearing all masking overrides…", "جارٍ مسح جميع تجاوزات الإخفاء…"), null);
 
         worker.execute(new Runnable() {
             @Override
@@ -2814,7 +2827,7 @@ public final class MainActivity extends Activity {
                     @Override
                     public void run() {
                         sims = refreshed;
-                        setBusy(false, "立即应用掩埋");
+                        setBusy(false, L.t("Apply masking now", "تطبيق الإخفاء الآن"));
                         if (res.ok) {
                             syncDraftToRestoredSim(targetSim.subId, refreshed);
                         }
@@ -2831,8 +2844,8 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * 还原成功后同步重置「掩埋目标」与「自定义参数」输入框为该卡还原后的真实原始参数，
-     * 避免界面仍残留在还原前的自定义 ISO / 运营商 SPN / MCC+MNC。
+     * After a successful restore, reset the masking-target and custom-value inputs to the slot's real restored originals,
+     * so the UI does not keep showing the pre-restore custom ISO / carrier SPN / MCC+MNC.
      */
     private void syncDraftToRestoredSim(int subId, List<SimAuditInfo> refreshed) {
         SimAuditInfo restored = null;

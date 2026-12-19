@@ -12,6 +12,7 @@ import com.simair.app.core.AutoRestoreManager;
 import com.simair.app.core.LogStore;
 import com.simair.app.core.OriginBackupStore;
 import com.simair.app.core.SimInspector;
+import com.simair.app.i18n.L;
 import com.simair.app.model.SimAuditInfo;
 import com.simair.app.model.StealthResult;
 import java.lang.reflect.Method;
@@ -27,10 +28,12 @@ import rikka.shizuku.Shizuku;
 import rikka.shizuku.ShizukuBinderWrapper;
 
 /**
- * 双引擎零闪退提权客户端：
- * 1) Shizuku 通道：ActivityManager.INSTR_FLAG_NO_RESTART (0x8) 免重启借壳执行；
- * 2) 原生 Root 通道：su + 独立 UID 0 app_process 直连系统 Telephony / CarrierConfig 服务，
- *    完全不依赖 Shizuku，同样免重启、零闪退。
+ * Dual-engine, zero-crash privilege client:
+ * 1) Shizuku channel: ActivityManager.INSTR_FLAG_NO_RESTART (0x8) runs the
+ *    instrumentation inside the host process with no restart;
+ * 2) Native Root channel: su + a separate UID 0 app_process talking directly
+ *    to the system Telephony / CarrierConfig services, fully independent of
+ *    Shizuku, also with no restart and no crash.
  */
 public final class PrivClient {
     public static final String INSTRUMENTATION = "com.simair.app.priv.PrivInstrumentation";
@@ -84,9 +87,9 @@ public final class PrivClient {
         }
 
         public String activeShortLabel() {
-            if (activeChannel == ActiveChannel.ROOT) return "原生 Root";
+            if (activeChannel == ActiveChannel.ROOT) return L.t("Native Root", "Root الأصلي");
             if (activeChannel == ActiveChannel.SHIZUKU) return "Shizuku";
-            return "未就绪";
+            return L.t("Not ready", "غير جاهز");
         }
     }
 
@@ -99,13 +102,15 @@ public final class PrivClient {
     }
 
     /**
-     * 综合探测 Shizuku 与原生 Root 状态，并按用户选定模式决定当前激活通道。
+     * Probes Shizuku and native Root state together and decides the active
+     * channel from the mode the user selected.
      */
     public static ChannelStatus inspectChannelStatus(
             Context context,
             boolean forceRootProbe,
             boolean interactiveRootProbe
     ) {
+        L.init(context);
         PrivMode mode = context != null ? OriginBackupStore.getPrivMode(context) : PrivMode.AUTO;
 
         boolean shizukuBinder = false;
@@ -144,7 +149,8 @@ public final class PrivClient {
         } else if (mode == PrivMode.SHIZUKU) {
             if (shizukuBinder && shizukuGranted) active = ActiveChannel.SHIZUKU;
         } else {
-            // AUTO：优先使用当前已就绪的通道（两者均就绪时若曾主动开启 Root 则优先 Root，否则 Shizuku）
+            // AUTO: prefer whichever channel is ready now (if both are ready and Root was
+            // explicitly enabled before, prefer Root; otherwise Shizuku)
             if (rootGranted && (!shizukuBinder || !shizukuGranted)) {
                 active = ActiveChannel.ROOT;
             } else if (shizukuBinder && shizukuGranted) {
@@ -170,10 +176,12 @@ public final class PrivClient {
     }
 
     /**
-     * 完整测试原生 Root 通道（su 授权 + app_process UID 0 + 系统 Telephony Binder）。
+     * Full native Root channel test (su grant + app_process UID 0 + system
+     * Telephony binder).
      */
     public static StealthResult testRootChannel(Context context) {
         long t0 = System.currentTimeMillis();
+        L.init(context);
         LogStore.init(context);
         boolean granted = RootShell.checkRootAccess(context, true, true);
         if (!granted) {
@@ -184,33 +192,62 @@ public final class PrivClient {
             String lastErr = RootShell.getLastErrorDetail();
             String summary;
             String detail;
+            String mgrName = mgr.isEmpty() ? "KernelSU / APatch" : mgr;
+            String diagErr = lastErr.isEmpty()
+                    ? L.t("no uid=0 response received", "لم يتم تلقّي استجابة uid=0")
+                    : lastErr;
             if (ksuOrAp) {
-                summary = "检测到 " + (mgr.isEmpty() ? "KernelSU / APatch" : mgr) + "，请在管理器「超级用户」中手动开启 SIM Air 授权";
-                detail = "诊断原因：" + (lastErr.isEmpty() ? "未获 uid=0 响应" : lastErr) + "\n\n"
-                        + "KernelSU / SukiSU / APatch 不会像 Magisk 一样主动弹窗，请按以下步骤开启：\n"
-                        + "1. 打开 " + (mgr.isEmpty() ? "KernelSU / APatch" : mgr) + " 管理器 → 进入「超级用户」列表；\n"
-                        + "2. 搜索并开启「SIM Air」的超级用户开关（确认未勾选「卸载模块 / 隐藏 Root」）；\n"
-                        + "3. 返回 SIM Air 再次点击「自检 Root 通道」即可直连。";
+                summary = L.f("%1$s detected. Please enable SIM Air manually under Superuser in the manager",
+                        "تم اكتشاف %1$s. يرجى تفعيل SIM Air يدوياً من قسم «المستخدم الفائق» في المدير", mgrName);
+                detail = L.f("Diagnosis: %1$s\n\n"
+                                + "KernelSU / SukiSU / APatch do not show a prompt like Magisk. Enable it as follows:\n"
+                                + "1. Open the %2$s manager and go to the Superuser list;\n"
+                                + "2. Find SIM Air and turn on its superuser switch (make sure Unmount modules / Hide Root is not checked);\n"
+                                + "3. Return to SIM Air and tap Check Root channel again to connect directly.",
+                        "سبب التشخيص: %1$s\n\n"
+                                + "لا يعرض KernelSU / SukiSU / APatch نافذة طلب مثل Magisk. فعّل الصلاحية كما يلي:\n"
+                                + "1. افتح مدير %2$s وانتقل إلى قائمة «المستخدم الفائق»؛\n"
+                                + "2. ابحث عن SIM Air وفعّل مفتاح المستخدم الفائق الخاص به (وتأكد من عدم تحديد «إلغاء تحميل الوحدات / إخفاء Root»)؛\n"
+                                + "3. عد إلى SIM Air واضغط «فحص قناة Root» مجدداً للاتصال مباشرة.",
+                        diagErr, mgrName);
             } else if (hasRootEnv) {
-                summary = "请在 " + (mgr.isEmpty() ? "Magisk / KernelSU / APatch" : mgr) + " 中允许 SIM Air 超级用户权限";
-                detail = "诊断原因：" + (lastErr.isEmpty() ? "未获 uid=0 响应" : lastErr) + "\n\n"
-                        + "排查建议：\n"
-                        + "1. 确认已在 Root 管理器中授予 SIM Air 超级用户权限；\n"
-                        + "2. 若使用 Magisk / Kitsune / Zygisk，请确认未将 SIM Air 加入「排除列表 (DenyList) / 隐藏 Root」；\n"
-                        + "3. 若使用 KernelSU / APatch，请到「超级用户」页手动勾选启用。";
+                String anyMgr = mgr.isEmpty() ? "Magisk / KernelSU / APatch" : mgr;
+                summary = L.f("Please allow SIM Air superuser permission in %1$s",
+                        "يرجى السماح بصلاحية المستخدم الفائق لتطبيق SIM Air في %1$s", anyMgr);
+                detail = L.f("Diagnosis: %1$s\n\n"
+                                + "Troubleshooting:\n"
+                                + "1. Make sure SIM Air has been granted superuser permission in the Root manager;\n"
+                                + "2. With Magisk / Kitsune / Zygisk, make sure SIM Air is not on the DenyList / Hide Root list;\n"
+                                + "3. With KernelSU / APatch, enable it manually on the Superuser page.",
+                        "سبب التشخيص: %1$s\n\n"
+                                + "اقتراحات لاستكشاف المشكلة:\n"
+                                + "1. تأكد من منح SIM Air صلاحية المستخدم الفائق في مدير Root؛\n"
+                                + "2. مع Magisk / Kitsune / Zygisk، تأكد من عدم وجود SIM Air في قائمة الاستبعاد (DenyList) / إخفاء Root؛\n"
+                                + "3. مع KernelSU / APatch، فعّله يدوياً من صفحة «المستخدم الفائق».",
+                        diagErr);
             } else {
-                summary = "未检测到 Root 授权（如使用 KernelSU / APatch 请先在管理器中手动授权）";
-                detail = "诊断原因：" + (lastErr.isEmpty() ? "未检测到 su 二进制且无已知 Root 管理器" : lastErr) + "\n\n"
-                        + "提示：\n"
-                        + "· KernelSU / APatch 默认对未授权 App 隐藏 su，需先在管理器中手动勾选 SIM Air；\n"
-                        + "· 若设备未 Root，可改用 Shizuku / Shevery 免 Root 通道。";
+                summary = L.t("No Root grant detected (with KernelSU / APatch, grant it manually in the manager first)",
+                        "لم يتم اكتشاف منح Root (مع KernelSU / APatch امنحه يدوياً في المدير أولاً)");
+                String noSuErr = lastErr.isEmpty()
+                        ? L.t("no su binary detected and no known Root manager found",
+                                "لم يتم اكتشاف ملف su ولا أي مدير Root معروف")
+                        : lastErr;
+                detail = L.f("Diagnosis: %1$s\n\n"
+                                + "Notes:\n"
+                                + "· KernelSU / APatch hide su from ungranted apps by default; enable SIM Air manually in the manager first;\n"
+                                + "· If the device is not rooted, use the Shizuku / Shevery no-Root channel instead.",
+                        "سبب التشخيص: %1$s\n\n"
+                                + "ملاحظات:\n"
+                                + "· يخفي KernelSU / APatch ملف su عن التطبيقات غير الممنوحة افتراضياً؛ فعّل SIM Air يدوياً في المدير أولاً؛\n"
+                                + "· إذا لم يكن الجهاز مروّتاً، استخدم قناة Shizuku / Shevery دون Root بدلاً من ذلك.",
+                        noSuErr);
             }
             return new StealthResult(
                     false,
                     false,
                     false,
                     -1,
-                    "Root 授权未通过",
+                    L.t("Root grant not approved", "لم تتم الموافقة على منح Root"),
                     summary,
                     detail,
                     elapsed
@@ -226,13 +263,20 @@ public final class PrivClient {
                 String err = RootShell.getLastErrorDetail();
                 return new StealthResult(
                         false, false, false, -1,
-                        "Root 特权进程未响应",
-                        "已获得 su 权限，但 app_process 执行失败",
-                        "失败详情：" + (err.isEmpty() ? "无 stderr 输出" : err) + "\n\n"
-                                + "常见原因：\n"
-                                + "1. Magisk 排除列表 / KernelSU「卸载模块」限制了访问 APK；\n"
-                                + "2. SELinux 策略拦截 app_process 启动；\n"
-                                + "可打开「运行日志与审计」查看完整日志。",
+                        L.t("Root privileged process not responding", "عملية Root ذات الصلاحيات لا تستجيب"),
+                        L.t("su permission was granted, but app_process failed to run",
+                                "تم منح صلاحية su، لكن فشل تشغيل app_process"),
+                        L.f("Failure details: %1$s\n\n"
+                                        + "Common causes:\n"
+                                        + "1. The Magisk DenyList / KernelSU Unmount modules setting restricts APK access;\n"
+                                        + "2. SELinux policy blocks app_process from starting;\n"
+                                        + "Open Run log & audit to see the full log.",
+                                "تفاصيل الفشل: %1$s\n\n"
+                                        + "الأسباب الشائعة:\n"
+                                        + "1. قائمة استبعاد Magisk / إعداد «إلغاء تحميل الوحدات» في KernelSU يقيّد الوصول إلى APK؛\n"
+                                        + "2. سياسة SELinux تمنع بدء app_process؛\n"
+                                        + "افتح «سجل التشغيل والتدقيق» لعرض السجل الكامل.",
+                                err.isEmpty() ? L.t("no stderr output", "لا يوجد إخراج stderr") : err),
                         elapsed
                 );
             }
@@ -243,18 +287,32 @@ public final class PrivClient {
             boolean hasIsub = resp.optBoolean("hasIsub", false);
             String mgr = RootShell.getCachedSuLabel();
             String summary = (mgr.isEmpty() ? "UID " + uid : mgr) + " · carrier=" + hasCarrier + " phone=" + hasPhone + " isub=" + hasIsub;
-            String detail = "Root 通道端到端自检结果：\n"
-                    + "· 权限身份：UID " + uid + (mgr.isEmpty() ? "" : (" (" + mgr + ")")) + "\n"
-                    + "· CarrierConfig 服务：" + (hasCarrier ? "正常直连" : "不可用") + "\n"
-                    + "· Telephony (phone) 服务：" + (hasPhone ? "正常直连" : "不可用") + "\n"
-                    + "· Subscription (isub) 服务：" + (hasIsub ? "正常直连" : "不可用") + "\n"
-                    + "· 执行耗时：" + elapsed + " ms";
+            String direct = L.t("connected directly", "متصلة مباشرة");
+            String unavailable = L.t("unavailable", "غير متاحة");
+            String detail = L.f("Root channel end-to-end self-check results:\n"
+                            + "· Identity: UID %1$d%2$s\n"
+                            + "· CarrierConfig service: %3$s\n"
+                            + "· Telephony (phone) service: %4$s\n"
+                            + "· Subscription (isub) service: %5$s\n"
+                            + "· Time taken: %6$d ms",
+                    "نتائج الفحص الذاتي الشامل لقناة Root:\n"
+                            + "· الهوية: UID %1$d%2$s\n"
+                            + "· خدمة CarrierConfig: %3$s\n"
+                            + "· خدمة Telephony (phone): %4$s\n"
+                            + "· خدمة Subscription (isub): %5$s\n"
+                            + "· الوقت المستغرق: %6$d مللي ثانية",
+                    uid, mgr.isEmpty() ? "" : (" (" + mgr + ")"),
+                    hasCarrier ? direct : unavailable,
+                    hasPhone ? direct : unavailable,
+                    hasIsub ? direct : unavailable,
+                    elapsed);
             return new StealthResult(
                     ok,
                     false,
                     false,
                     -1,
-                    ok ? "原生 Root 通道自检通过" : "Root 通道服务受限",
+                    ok ? L.t("Native Root channel self-check passed", "نجح الفحص الذاتي لقناة Root الأصلية")
+                            : L.t("Root channel services limited", "خدمات قناة Root محدودة"),
                     summary,
                     detail,
                     elapsed
@@ -262,7 +320,7 @@ public final class PrivClient {
         } catch (Throwable t) {
             return new StealthResult(
                     false, false, false, -1,
-                    "Root 通道测试异常",
+                    L.t("Root channel test error", "حدث خطأ في اختبار قناة Root"),
                     t.getClass().getSimpleName() + ": " + t.getMessage(),
                     String.valueOf(t),
                     System.currentTimeMillis() - t0
@@ -274,13 +332,15 @@ public final class PrivClient {
         ensureHiddenApiBypass();
         IBinder raw = SimInspector.getSystemServiceBinder("activity");
         if (raw == null) {
-            throw new IllegalStateException("系统 activity 服务不可用");
+            throw new IllegalStateException(L.t("System activity service unavailable",
+                    "خدمة activity في النظام غير متاحة"));
         }
         IBinder wrapped = new ShizukuBinderWrapper(raw);
         Class<?> stub = Class.forName("android.app.IActivityManager$Stub");
         Object am = stub.getMethod("asInterface", IBinder.class).invoke(null, wrapped);
         if (am == null) {
-            throw new IllegalStateException("无法获取 IActivityManager");
+            throw new IllegalStateException(L.t("Could not obtain IActivityManager",
+                    "تعذّر الحصول على IActivityManager"));
         }
         return am;
     }
@@ -295,24 +355,36 @@ public final class PrivClient {
             boolean deepMode
     ) {
         long t0 = System.currentTimeMillis();
+        L.init(context);
         LogStore.init(context);
         ensureHiddenApiBypass();
         if (sim == null || sim.subId <= 0) {
             return new StealthResult(false, false, false, -1,
-                    "未选择有效 SIM 卡", "请先选择需要掩埋的 SIM 卡槽", "", 0);
+                    L.t("No valid SIM selected", "لم يتم اختيار شريحة صالحة"),
+                    L.t("Please select the SIM slot to apply to first",
+                            "يرجى اختيار فتحة الشريحة المراد التطبيق عليها أولاً"),
+                    "", 0);
         }
         String iso = countryCode == null ? "" : countryCode.trim().toLowerCase(Locale.ROOT);
         if (iso.length() != 2 || !Character.isLetter(iso.charAt(0)) || !Character.isLetter(iso.charAt(1))) {
             return new StealthResult(false, false, false, sim.subId,
-                    "国家码格式不正确", "请输入有效的 2 位字母 ISO 国家码（如 JP、US、GB）", "", 0);
+                    L.t("Invalid country code format", "صيغة رمز الدولة غير صحيحة"),
+                    L.t("Enter a valid 2-letter ISO country code (e.g. JP, US, GB)",
+                            "أدخل رمز دولة ISO صالحاً من حرفين (مثل JP وUS وGB)"),
+                    "", 0);
         }
         String cleanMccMnc = mccMnc == null ? "" : mccMnc.trim();
         if (deepMode && !cleanMccMnc.isEmpty() && (!cleanMccMnc.matches("\\d{5,6}"))) {
             return new StealthResult(false, false, false, sim.subId,
-                    "MCC/MNC 格式不正确", "深度模式下的 MCC+MNC 需为 5~6 位纯数字（如 44010、310260）", "", 0);
+                    L.t("Invalid MCC/MNC format", "صيغة MCC/MNC غير صحيحة"),
+                    L.t("In deep mode, MCC+MNC must be 5-6 digits (e.g. 44010, 310260)",
+                            "في الوضع العميق، يجب أن يكون MCC+MNC من 5 إلى 6 أرقام (مثل 44010 و310260)"),
+                    "", 0);
         }
 
-        // 首次写入前自动备份原始卡信息，并刷新手动写入冷却窗口（同时解除该卡槽旧熔断），防止写入后系统 SIM_STATE_CHANGED 反向触发自动恢复循环
+        // Back up the original SIM info before the first write and refresh the manual-write
+        // cooldown window (also clearing any old circuit-breaker for this slot), so the
+        // SIM_STATE_CHANGED broadcast after writing cannot trigger an auto-restore loop
         OriginBackupStore.backupIfAbsent(context, sim);
         AutoRestoreManager.notifyManualApply(context, sim.subId);
 
@@ -326,10 +398,12 @@ public final class PrivClient {
         }
         if (!ch.isShizukuActive()) {
             return new StealthResult(false, false, false, sim.subId,
-                    "提权通道未就绪",
+                    L.t("Privilege channel not ready", "قناة الصلاحيات غير جاهزة"),
                     ch.selectedMode == PrivMode.ROOT
-                            ? "请先授予 Root 超级用户权限"
-                            : "请先启动并授权 Shizuku，或切换至原生 Root 模式",
+                            ? L.t("Please grant Root superuser permission first",
+                                    "يرجى منح صلاحية المستخدم الفائق Root أولاً")
+                            : L.t("Please start and authorize Shizuku first, or switch to native Root mode",
+                                    "يرجى بدء Shizuku ومنحه الإذن أولاً، أو التبديل إلى وضع Root الأصلي"),
                     "",
                     System.currentTimeMillis() - t0);
         }
@@ -352,14 +426,19 @@ public final class PrivClient {
         }
         long elapsed = res != null ? res.getLong("elapsedMs", System.currentTimeMillis() - t0) : (System.currentTimeMillis() - t0);
         if (res == null) {
-            LogStore.err("Instrumentation 无回传结果 (sub=" + sim.subId + ")", null);
+            LogStore.err(L.f("Instrumentation returned no result (sub=%1$d)",
+                    "لم تُرجع Instrumentation أي نتيجة (sub=%1$d)", sim.subId), null);
             return new StealthResult(false, false, false, sim.subId,
-                    "应用失败", "提权执行未返回结果，请检查 Shizuku 状态", "请打开运行日志查看详情", elapsed);
+                    L.t("Apply failed", "فشل التطبيق"),
+                    L.t("The privileged run returned no result. Please check the Shizuku status",
+                            "لم تُرجع العملية ذات الصلاحيات أي نتيجة. يرجى التحقق من حالة Shizuku"),
+                    L.t("Open the run log for details", "افتح سجل التشغيل لعرض التفاصيل"), elapsed);
         }
 
         boolean ok = res.getBoolean("ok", false);
         boolean partial = res.getBoolean("partial", false);
-        String msg = res.getString("msg", ok ? "已应用" : "未知错误");
+        String msg = res.getString("msg", ok ? L.t("Applied", "تم التطبيق")
+                : L.t("Unknown error", "خطأ غير معروف"));
         String detail = res.getString("detail", "");
         boolean netUnchanged = res.getBoolean("networkNameUnchanged", false);
         String beforeNetName = res.getString("beforeNetName", "");
@@ -372,12 +451,14 @@ public final class PrivClient {
         if (ok) {
             OriginBackupStore.saveLastChoice(context, sim.subId, upperIso, carrierName, shortName, cleanMccMnc);
             OriginBackupStore.saveActiveProfile(context, sim.subId, sim.slotIndex, upperIso, carrierName, shortName, cleanMccMnc, deepMode);
-            String title = partial ? ("部分层已生效：" + targetLabel) : ("掩埋成功：" + targetLabel);
+            String title = partial
+                    ? L.f("Some layers applied: %1$s", "طُبّقت بعض الطبقات: %1$s", targetLabel)
+                    : L.f("Applied successfully: %1$s", "تم التطبيق بنجاح: %1$s", targetLabel);
             return new StealthResult(true, partial, false, sim.subId, title, msg, detail, elapsed,
                     netUnchanged, beforeNetName, afterNetName, carrierName, brandOverrideErr);
         } else {
             return new StealthResult(false, false, false, sim.subId,
-                    "掩埋失败：" + targetLabel, msg, detail, elapsed,
+                    L.f("Apply failed: %1$s", "فشل التطبيق: %1$s", targetLabel), msg, detail, elapsed,
                     netUnchanged, beforeNetName, afterNetName, carrierName, brandOverrideErr);
         }
     }
@@ -399,8 +480,9 @@ public final class PrivClient {
                 + (deepMode && !cleanMccMnc.isEmpty() ? (" (" + cleanMccMnc + ")") : "");
 
         SimAuditInfo before = SimInspector.inspectSim(context, sim.slotIndex, sim.subId);
-        LogStore.info("==== SIM Air [ROOT] 执行开始 action=SET sub=" + sim.subId + " slot=" + sim.slotIndex
-                + " iso=" + iso + " carrier=" + carrier + " mccMnc=" + cleanMccMnc + " deep=" + deepMode + " ====");
+        LogStore.info(L.f("==== SIM Air [ROOT] apply started action=SET sub=%1$d slot=%2$d iso=%3$s carrier=%4$s mccMnc=%5$s deep=%6$s ====",
+                "==== SIM Air [ROOT] بدء التطبيق action=SET sub=%1$d slot=%2$d iso=%3$s carrier=%4$s mccMnc=%5$s deep=%6$s ====",
+                sim.subId, sim.slotIndex, iso, carrier, cleanMccMnc, deepMode));
         LogStore.audit("BEFORE " + before.toAuditLine());
 
         try {
@@ -419,9 +501,11 @@ public final class PrivClient {
             if (resp == null) {
                 long elapsed = System.currentTimeMillis() - t0;
                 return new StealthResult(false, false, false, sim.subId,
-                        "掩埋失败：" + targetLabel,
-                        "Root 特权进程未返回结果，请检查超级用户授权状态",
-                        "请打开运行日志查看 RootShell 详细输出",
+                        L.f("Apply failed: %1$s", "فشل التطبيق: %1$s", targetLabel),
+                        L.t("The Root privileged process returned no result. Please check the superuser grant status",
+                                "لم تُرجع عملية Root ذات الصلاحيات أي نتيجة. يرجى التحقق من حالة منح المستخدم الفائق"),
+                        L.t("Open the run log to see the detailed RootShell output",
+                                "افتح سجل التشغيل لعرض إخراج RootShell المفصّل"),
                         elapsed);
             }
 
@@ -429,7 +513,8 @@ public final class PrivClient {
             boolean partial = resp.optBoolean("partial", false);
             int okLayers = resp.optInt("okLayers", 0);
             int totalLayers = resp.optInt("totalLayers", 0);
-            String coreErr = resp.optString("coreErr", resp.optString("msg", "未知错误"));
+            String coreErr = resp.optString("coreErr",
+                    resp.optString("msg", L.t("Unknown error", "خطأ غير معروف")));
             String brandOverrideErr = resp.optString("brandOverrideErr", "");
             List<String> notes = jsonArrayToList(resp.optJSONArray("notes"));
             for (String n : notes) {
@@ -444,27 +529,33 @@ public final class PrivClient {
                     carrier, sName, before.networkOperatorName, after.networkOperatorName);
             String report = PrivRunner.buildSingleReport(sim.subId, notes, before, after, true);
             String msg = coreOk
-                    ? ("Root 完成 " + okLayers + "/" + totalLayers + " 层 · SIM 隐蔽度 " + after.getSimStealthScore() + "/6")
+                    ? L.f("Root completed %1$d/%2$d layers · SIM stealth score %3$d/6",
+                            "أكمل Root %1$d/%2$d طبقة · درجة إخفاء الشريحة %3$d/6",
+                            okLayers, totalLayers, after.getSimStealthScore())
                     : coreErr;
 
             if (coreOk) {
-                LogStore.ok("==== SIM Air [ROOT] 执行成功 (" + okLayers + "/" + totalLayers + " 层, "
-                        + elapsed + "ms, score=" + after.getSimStealthScore() + "/6) ====");
+                LogStore.ok(L.f("==== SIM Air [ROOT] apply succeeded (%1$d/%2$d layers, %3$dms, score=%4$d/6) ====",
+                        "==== SIM Air [ROOT] نجح التطبيق (%1$d/%2$d طبقة، %3$dms، الدرجة=%4$d/6) ====",
+                        okLayers, totalLayers, elapsed, after.getSimStealthScore()));
                 OriginBackupStore.saveLastChoice(context, sim.subId, upperIso, carrier, sName, cleanMccMnc);
                 OriginBackupStore.saveActiveProfile(context, sim.subId, sim.slotIndex, upperIso, carrier, sName, cleanMccMnc, deepMode);
-                String title = partial ? ("部分层已生效：" + targetLabel) : ("掩埋成功：" + targetLabel);
+                String title = partial
+                        ? L.f("Some layers applied: %1$s", "طُبّقت بعض الطبقات: %1$s", targetLabel)
+                        : L.f("Applied successfully: %1$s", "تم التطبيق بنجاح: %1$s", targetLabel);
                 return new StealthResult(true, partial, false, sim.subId, title, msg, report, elapsed,
                         netUnchanged, before.networkOperatorName, after.networkOperatorName, carrier, brandOverrideErr);
             } else {
-                LogStore.err("==== SIM Air [ROOT] 执行失败 (" + elapsed + "ms): " + coreErr + " ====", null);
+                LogStore.err(L.f("==== SIM Air [ROOT] apply failed (%1$dms): %2$s ====",
+                        "==== SIM Air [ROOT] فشل التطبيق (%1$dms): %2$s ====", elapsed, coreErr), null);
                 return new StealthResult(false, false, false, sim.subId,
-                        "掩埋失败：" + targetLabel, msg, report, elapsed,
+                        L.f("Apply failed: %1$s", "فشل التطبيق: %1$s", targetLabel), msg, report, elapsed,
                         netUnchanged, before.networkOperatorName, after.networkOperatorName, carrier, brandOverrideErr);
             }
         } catch (Throwable t) {
-            LogStore.err("Root 掩埋执行异常", t);
+            LogStore.err(L.t("Root apply error", "حدث خطأ في تطبيق Root"), t);
             return new StealthResult(false, false, false, sim.subId,
-                    "掩埋失败：" + targetLabel,
+                    L.f("Apply failed: %1$s", "فشل التطبيق: %1$s", targetLabel),
                     t.getClass().getSimpleName() + ": " + t.getMessage(),
                     String.valueOf(t),
                     System.currentTimeMillis() - t0);
@@ -472,18 +563,23 @@ public final class PrivClient {
     }
 
     /**
-     * 单次批量恢复多张 SIM 卡（供重启 / Shizuku 就绪 / Root 开机自动恢复使用）。
-     */
+     * Batch-applies multiple SIMs in one run (used by reboot / Shizuku-ready /
+     * Root boot auto-restore).
+    */
     public static StealthResult applyStealthBatch(
             Context context,
             List<OriginBackupStore.ActiveProfile> targets,
             String trigger
     ) {
         long t0 = System.currentTimeMillis();
+        L.init(context);
         LogStore.init(context);
         ensureHiddenApiBypass();
         if (targets == null || targets.isEmpty()) {
-            return new StealthResult(true, false, false, -1, "无需恢复", "当前所有守护卡槽均已生效", "", 0);
+            return new StealthResult(true, false, false, -1,
+                    L.t("Nothing to restore", "لا شيء يحتاج إلى الاستعادة"),
+                    L.t("All guarded slots are already applied", "جميع الفتحات المحمية مطبّقة بالفعل"),
+                    "", 0);
         }
 
         ChannelStatus ch = inspectChannelStatus(context, false, false);
@@ -492,7 +588,9 @@ public final class PrivClient {
         }
         if (!ch.isShizukuActive()) {
             return new StealthResult(false, false, false, -1,
-                    "自动恢复失败", "提权通道尚未就绪", "", System.currentTimeMillis() - t0);
+                    L.t("Auto-restore failed", "فشلت الاستعادة التلقائية"),
+                    L.t("The privilege channel is not ready yet", "قناة الصلاحيات غير جاهزة بعد"),
+                    "", System.currentTimeMillis() - t0);
         }
 
         Bundle args = new Bundle();
@@ -513,20 +611,29 @@ public final class PrivClient {
         Bundle res = runInstrumentation(context, args);
         long elapsed = res != null ? res.getLong("elapsedMs", System.currentTimeMillis() - t0) : (System.currentTimeMillis() - t0);
         if (res == null) {
-            LogStore.err("批量自动恢复 Instrumentation 无回传结果 (trigger=" + trigger + ")", null);
+            LogStore.err(L.f("Batch auto-restore instrumentation returned no result (trigger=%1$s)",
+                    "لم تُرجع Instrumentation الاستعادة التلقائية الجماعية أي نتيجة (trigger=%1$s)", trigger), null);
             return new StealthResult(false, false, false, -1,
-                    "自动恢复失败", "提权执行未返回结果，请检查 Shizuku 状态", "", elapsed);
+                    L.t("Auto-restore failed", "فشلت الاستعادة التلقائية"),
+                    L.t("The privileged run returned no result. Please check the Shizuku status",
+                    "لم تُرجع العملية ذات الصلاحيات أي نتيجة. يرجى التحقق من حالة Shizuku"),
+                    "", elapsed);
         }
 
         boolean ok = res.getBoolean("ok", false);
         boolean partial = res.getBoolean("partial", false);
         int okCount = res.getInt("okCount", 0);
         int totalCount = res.getInt("totalCount", targets.size());
-        String msg = res.getString("msg", ok ? "已自动恢复" : "自动恢复失败");
+        String msg = res.getString("msg", ok? L.t("Auto-restored", "تمت الاستعادة التلقائية")
+                : L.t("Auto-restore failed", "فشلت الاستعادة التلقائية"));
         String detail = res.getString("detail", "");
         String title = ok
-                ? (partial ? ("已部分自动恢复 (" + okCount + "/" + totalCount + " 卡)") : ("已自动恢复重启前配置"))
-                : "自动恢复失败";
+                ? (partial
+                ? L.f("Partially auto-restored (%1$d/%2$d SIMs)",
+                "تمت الاستعادة التلقائية جزئياً (%1$d/%2$d شريحة)", okCount, totalCount)
+                : L.t("Pre-reboot configuration auto-restored",
+                "تمت الاستعادة التلقائية لإعدادات ما قبل إعادة التشغيل"))
+                : L.t("Auto-restore failed", "فشلت الاستعادة التلقائية");
         return new StealthResult(ok, partial, false, targets.get(0).subId, title, msg, detail, elapsed);
     }
 
@@ -536,7 +643,9 @@ public final class PrivClient {
             String trigger,
             long t0
     ) {
-        LogStore.info("==== SIM Air [ROOT] 自动恢复批处理开始 trigger=" + trigger + " count=" + targets.size() + " ====");
+        LogStore.info(L.f("==== SIM Air [ROOT] auto-restore batch started trigger=%1$s count=%2$d ====",
+ "==== SIM Air [ROOT] بدء دفعة الاستعادة التلقائية trigger=%1$s count=%2$d ====",
+ trigger, targets.size()));
         try {
             List<SimAuditInfo> befores = new ArrayList<>();
             JSONArray arr = new JSONArray();
@@ -564,17 +673,21 @@ public final class PrivClient {
             if (resp == null) {
                 long elapsed = System.currentTimeMillis() - t0;
                 return new StealthResult(false, false, false, targets.get(0).subId,
-                        "自动恢复失败", "Root 特权进程未返回结果", "", elapsed);
+                        L.t("Auto-restore failed", "فشلت الاستعادة التلقائية"),
+                        L.t("The Root privileged process returned no result",
+                        "لم تُرجع عملية Root ذات الصلاحيات أي نتيجة"),
+                        "", elapsed);
             }
 
             boolean ok = resp.optBoolean("ok", false);
             boolean partial = resp.optBoolean("partial", false);
             int okCount = resp.optInt("okCount", 0);
             int totalCount = resp.optInt("totalCount", targets.size());
-            String firstErr = resp.optString("firstErr", "自动恢复失败");
+            String firstErr = resp.optString("firstErr",
+ L.t("Auto-restore failed", "فشلت الاستعادة التلقائية"));
             JSONArray resArr = resp.optJSONArray("results");
 
-            // 稍作等待并统一刷新全部卡槽
+            // Wait briefly, then refresh all slots together
             try { Thread.sleep(350L); } catch (InterruptedException ignored) {}
             List<SimAuditInfo> afterList = SimInspector.scanAllSims(context);
 
@@ -597,47 +710,61 @@ public final class PrivClient {
                     if (rItem != null) notes = jsonArrayToList(rItem.optJSONArray("notes"));
                 }
                 if (detailSb.length() > 0) detailSb.append("\n\n");
-                detailSb.append("【SIM ").append(p.slotIndex + 1).append(" · sub=").append(p.subId).append("】\n")
+                detailSb.append(L.f("[SIM %1$d · sub=%2$d]\n", "[الشريحة %1$d · sub=%2$d]\n",
+                                p.slotIndex + 1, p.subId))
                         .append(PrivRunner.buildSingleReport(p.subId, notes, befores.get(i), after, true));
             }
 
             long elapsed = System.currentTimeMillis() - t0;
             String title = ok
-                    ? (partial ? ("已部分自动恢复 (" + okCount + "/" + totalCount + " 卡)") : ("已通过 Root 自动恢复配置"))
-                    : "自动恢复失败";
+                    ? (partial
+                    ? L.f("Partially auto-restored (%1$d/%2$d SIMs)", "تمت الاستعادة التلقائية جزئياً (%1$d/%2$d شريحة)", okCount, totalCount)
+                    : L.t("Configuration auto-restored via Root", "تمت الاستعادة التلقائية للإعدادات عبر Root"))
+                    : L.t("Auto-restore failed", "فشلت الاستعادة التلقائية");
             String msg = ok ? ("Root · " + summarySb) : firstErr;
             if (ok) {
-                LogStore.ok("==== SIM Air [ROOT] 自动恢复完成 (" + okCount + "/" + totalCount + " 卡, " + elapsed + "ms): " + summarySb + " ====");
+                LogStore.ok(L.f("==== SIM Air [ROOT] auto-restore complete (%1$d/%2$d SIMs, %3$dms): %4$s ====",
+                        "==== SIM Air [ROOT] اكتملت الاستعادة التلقائية (%1$d/%2$d شريحة، %3$dms): %4$s ====",
+                        okCount, totalCount, elapsed, summarySb.toString()));
             } else {
-                LogStore.err("==== SIM Air [ROOT] 自动恢复失败 (" + elapsed + "ms): " + firstErr + " ====", null);
+                LogStore.err(L.f("==== SIM Air [ROOT] auto-restore failed (%1$dms): %2$s ====",
+                        "==== SIM Air [ROOT] فشلت الاستعادة التلقائية (%1$dms): %2$s ====", elapsed, firstErr), null);
             }
             return new StealthResult(ok, partial, false, targets.get(0).subId, title, msg, detailSb.toString().trim(), elapsed);
         } catch (Throwable t) {
-            LogStore.err("Root 批量自动恢复异常", t);
+            LogStore.err(L.t("Root batch auto-restore error", "حدث خطأ في الاستعادة التلقائية الجماعية عبر Root"), t);
             return new StealthResult(false, false, false, targets.get(0).subId,
-                    "自动恢复失败", t.getClass().getSimpleName() + ": " + t.getMessage(),
+                    L.t("Auto-restore failed", "فشلت الاستعادة التلقائية"),
+                    t.getClass().getSimpleName() + ": " + t.getMessage(),
                     String.valueOf(t), System.currentTimeMillis() - t0);
         }
     }
 
     public static StealthResult resetStealth(Context context, SimAuditInfo sim) {
         long t0 = System.currentTimeMillis();
+        L.init(context);
         LogStore.init(context);
         ensureHiddenApiBypass();
         if (sim == null || sim.subId <= 0) {
             return new StealthResult(false, false, true, -1,
-                    "未选择有效 SIM 卡", "请先选择要还原的 SIM 卡槽", "", 0);
+                    L.t("No valid SIM selected", "لم يتم اختيار شريحة صالحة"),
+                    L.t("Please select the SIM slot to restore first", "يرجى اختيار فتحة الشريحة المراد استعادتها أولاً"),
+                    "", 0);
         }
         ChannelStatus ch = inspectChannelStatus(context, false, false);
         if (!ch.isRootActive() && !ch.isShizukuActive()) {
             return new StealthResult(false, false, true, sim.subId,
-                    "还原失败",
-                    ch.selectedMode == PrivMode.ROOT ? "请先授予 Root 权限" : "请先启动并授权 Shizuku",
+                    L.t("Restore failed", "فشلت الاستعادة"),
+                    ch.selectedMode == PrivMode.ROOT
+                    ? L.t("Please grant Root permission first", "يرجى منح إذن Root أولاً")
+                    : L.t("Please start and authorize Shizuku first", "يرجى بدء Shizuku ومنحه الإذن أولاً"),
                     "",
                     System.currentTimeMillis() - t0);
         }
 
-        // 确认提权通道就绪后，再解除自动恢复守护并标记手动还原冷却窗口，避免失败时误删守护配置
+        // Only after the privilege channel is confirmed ready, clear the auto-restore
+        // guard and mark the manual-restore cooldown, so a failure cannot delete the
+        // guarded configuration by mistake
         OriginBackupStore.clearActiveProfile(context, sim.subId);
         AutoRestoreManager.notifyManualReset(context, sim.subId);
         OriginBackupStore.OriginSnapshot backup = OriginBackupStore.getBackup(context, sim.subId);
@@ -676,23 +803,29 @@ public final class PrivClient {
         }
         long elapsed = res != null ? res.getLong("elapsedMs", System.currentTimeMillis() - t0) : (System.currentTimeMillis() - t0);
         if (res == null) {
-            LogStore.err("还原失败：Instrumentation 无回传结果 (sub=" + sim.subId + ")", null);
+            LogStore.err(L.f("Restore failed: instrumentation returned no result (sub=%1$d)",
+                    "فشلت الاستعادة: لم تُرجع Instrumentation أي نتيجة (sub=%1$d)", sim.subId), null);
             return new StealthResult(false, false, true, sim.subId,
-                    "还原失败", "提权执行未返回结果，请检查 Shizuku 状态", "", elapsed);
+                    L.t("Restore failed", "فشلت الاستعادة"),
+                    L.t("The privileged run returned no result. Please check the Shizuku status",
+                    "لم تُرجع العملية ذات الصلاحيات أي نتيجة. يرجى التحقق من حالة Shizuku"),
+                    "", elapsed);
         }
 
         boolean ok = res.getBoolean("ok", false);
         boolean partial = res.getBoolean("partial", false);
-        String msg = res.getString("msg", ok ? "已还原" : "还原失败");
+        String msg = res.getString("msg", ok ? L.t("Restored", "تمت الاستعادة")
+                : L.t("Restore failed", "فشلت الاستعادة"));
         String detail = res.getString("detail", "");
         if (ok) {
             String title = partial
-                    ? ("SIM " + sim.getSlotNumber() + " 还原部分生效")
-                    : ("已还原 SIM " + sim.getSlotNumber() + " 原始配置");
+                    ? L.f("SIM %1$d restore partially applied", "طُبّقت استعادة الشريحة %1$d جزئياً", sim.getSlotNumber())
+                    : L.f("Restored SIM %1$d original configuration", "تمت استعادة الإعدادات الأصلية للشريحة %1$d", sim.getSlotNumber());
             return new StealthResult(true, partial, true, sim.subId, title, msg, detail, elapsed);
         } else {
             return new StealthResult(false, false, true, sim.subId,
-                    "还原失败 (SIM " + sim.getSlotNumber() + ")", msg, detail, elapsed);
+                    L.f("Restore failed (SIM %1$d)", "فشلت الاستعادة (الشريحة %1$d)", sim.getSlotNumber()),
+                    msg, detail, elapsed);
         }
     }
 
@@ -706,7 +839,8 @@ public final class PrivClient {
             long t0
     ) {
         SimAuditInfo before = SimInspector.inspectSim(context, sim.slotIndex, sim.subId);
-        LogStore.info("==== SIM Air [ROOT] 执行开始 action=RESET sub=" + sim.subId + " slot=" + sim.slotIndex + " ====");
+        LogStore.info(L.f("==== SIM Air [ROOT] restore started action=RESET sub=%1$d slot=%2$d ====",
+                "==== SIM Air [ROOT] بدء الاستعادة action=RESET sub=%1$d slot=%2$d ====", sim.subId, sim.slotIndex));
         LogStore.audit("BEFORE " + before.toAuditLine());
 
         try {
@@ -736,8 +870,9 @@ public final class PrivClient {
             if (resp == null) {
                 long elapsed = System.currentTimeMillis() - t0;
                 return new StealthResult(false, false, true, sim.subId,
-                        "还原失败 (SIM " + sim.getSlotNumber() + ")",
-                        "Root 特权进程未返回结果，请检查超级用户授权状态",
+                        L.f("Restore failed (SIM %1$d)", "فشلت الاستعادة (الشريحة %1$d)", sim.getSlotNumber()),
+                        L.t("The Root privileged process returned no result. Please check the superuser grant status",
+                        "لم تُرجع عملية Root ذات الصلاحيات أي نتيجة. يرجى التحقق من حالة منح المستخدم الفائق"),
                         "",
                         elapsed);
             }
@@ -746,7 +881,8 @@ public final class PrivClient {
             boolean partial = resp.optBoolean("partial", false);
             int okLayers = resp.optInt("okLayers", 0);
             int totalLayers = resp.optInt("totalLayers", 0);
-            String coreErr = resp.optString("coreErr", resp.optString("msg", "还原失败"));
+            String coreErr = resp.optString("coreErr",
+                    resp.optString("msg", L.t("Restore failed", "فشلت الاستعادة")));
             String restoreIso = resp.optString("restoreIso", "").trim();
             String restoreOp = resp.optString("restoreOp", "").trim();
             boolean neutralized = resp.optBoolean("neutralized", false);
@@ -767,15 +903,21 @@ public final class PrivClient {
                     && !restoreIso.isEmpty()
                     && !after.overrideIso.equalsIgnoreCase(restoreIso);
             if (!isoVerified) {
-                notes.add("! [国家码校验] 当前国家码仍为 " + (after.simCountryIso.isEmpty() ? "—" : after.simCountryIso)
-                        + "（期望 " + restoreIso.toUpperCase(Locale.ROOT)
-                        + "），请开关飞行模式 3 秒或重启手机以强制刷新基带缓存");
+                notes.add(L.f("! [Country code check] Current country code is still %1$s (expected %2$s). "
+                        + "Toggle airplane mode for 3 seconds or restart the phone to force a baseband cache refresh",
+                        "! [التحقق من رمز الدولة] رمز الدولة الحالي ما يزال %1$s (المتوقع %2$s). "
+                        + "فعّل وضع الطيران 3 ثوانٍ ثم عطّله أو أعد تشغيل الهاتف لفرض تحديث ذاكرة النطاق الأساسي",
+                        after.simCountryIso.isEmpty() ? "—" : after.simCountryIso,
+                        restoreIso.toUpperCase(Locale.ROOT)));
             } else if (!restoreIso.isEmpty()) {
-                notes.add("✓ [国家码校验] SIM 国家码已确认恢复为 " + after.simCountryIso.toUpperCase(Locale.ROOT));
+                notes.add(L.f("✓ [Country code check] SIM country code confirmed restored to %1$s",
+                        "✓ [التحقق من رمز الدولة] تم التأكد من استعادة رمز دولة الشريحة إلى %1$s",
+                        after.simCountryIso.toUpperCase(Locale.ROOT)));
             }
             if (!opVerified) {
-                notes.add("! [编码校验] 当前 SIM 编码仍为 " + (after.simOperator.isEmpty() ? "—" : after.simOperator)
-                        + "（期望 " + restoreOp + "）");
+                notes.add(L.f("! [Code check] Current SIM code is still %1$s (expected %2$s)",
+                        "! [التحقق من الرمز] رمز الشريحة الحالي ما يزال %1$s (المتوقع %2$s)",
+                        after.simOperator.isEmpty() ? "—" : after.simOperator, restoreOp));
             }
 
             if (coreOk && isoVerified && opVerified && !after.hasOverride()) {
@@ -794,34 +936,41 @@ public final class PrivClient {
             if (!coreOk) {
                 msg = coreErr;
             } else if (!isoVerified) {
-                msg = "Root 覆写已清，但国家码仍为 " + after.simCountryIso.toUpperCase(Locale.ROOT) + "（建议开关飞行模式 3 秒）";
+                msg = L.f("Root override cleared, but the country code is still %1$s (toggle airplane mode for 3 seconds)",
+                        "أزال Root التجاوز، لكن رمز الدولة ما يزال %1$s (فعّل وضع الطيران 3 ثوانٍ ثم عطّله)",
+                        after.simCountryIso.toUpperCase(Locale.ROOT));
             } else {
-                msg = "Root 国家码已恢复 " + after.simCountryIso.toUpperCase(Locale.ROOT)
-                        + " · 完成 " + okLayers + "/" + totalLayers + " 层"
-                        + (neutralized ? "（已对冲系统残留）" : "");
+                msg = L.f("Root country code restored to %1$s · completed %2$d/%3$d layers%4$s",
+                        "استعاد Root رمز الدولة إلى %1$s · أكمل %2$d/%3$d طبقة%4$s",
+                        after.simCountryIso.toUpperCase(Locale.ROOT), okLayers, totalLayers,
+                        neutralized ? L.t(" (system residue neutralized)", " (تم تحييد بقايا النظام)") : "");
             }
 
             if (coreOk) {
                 String title = finalPartial
-                        ? ("SIM " + sim.getSlotNumber() + " 还原部分生效")
-                        : ("已还原 SIM " + sim.getSlotNumber() + " 原始配置");
+                        ? L.f("SIM %1$d restore partially applied", "طُبّقت استعادة الشريحة %1$d جزئياً", sim.getSlotNumber())
+                        : L.f("Restored SIM %1$d original configuration", "تمت استعادة الإعدادات الأصلية للشريحة %1$d", sim.getSlotNumber());
                 if (coreVerified) {
-                    LogStore.ok("==== SIM Air [ROOT] 还原完成 (" + okLayers + "/" + totalLayers + " 层, iso="
-                            + after.simCountryIso + ", " + elapsed + "ms) ====");
+                    LogStore.ok(L.f("==== SIM Air [ROOT] restore complete (%1$d/%2$d layers, iso=%3$s, %4$dms) ====",
+                            "==== SIM Air [ROOT] اكتملت الاستعادة (%1$d/%2$d طبقة، iso=%3$s، %4$dms) ====",
+                            okLayers, totalLayers, after.simCountryIso, elapsed));
                 } else {
-                    LogStore.warn("==== SIM Air [ROOT] 还原部分生效 (" + okLayers + "/" + totalLayers + " 层, iso="
-                            + after.simCountryIso + " != " + restoreIso + ", ovIso=" + after.overrideIso + ", " + elapsed + "ms) ====");
+                    LogStore.warn(L.f("==== SIM Air [ROOT] restore partially applied (%1$d/%2$d layers, iso=%3$s != %4$s, ovIso=%5$s, %6$dms) ====",
+                            "==== SIM Air [ROOT] طُبّقت الاستعادة جزئياً (%1$d/%2$d طبقة، iso=%3$s != %4$s، ovIso=%5$s، %6$dms) ====",
+                            okLayers, totalLayers, after.simCountryIso, restoreIso, after.overrideIso, elapsed));
                 }
                 return new StealthResult(true, finalPartial, true, sim.subId, title, msg, report, elapsed);
             } else {
-                LogStore.err("==== SIM Air [ROOT] 还原失败 (" + elapsed + "ms): " + coreErr + " ====", null);
+                LogStore.err(L.f("==== SIM Air [ROOT] restore failed (%1$dms): %2$s ====",
+                        "==== SIM Air [ROOT] فشلت الاستعادة (%1$dms): %2$s ====", elapsed, coreErr), null);
                 return new StealthResult(false, false, true, sim.subId,
-                        "还原失败 (SIM " + sim.getSlotNumber() + ")", msg, report, elapsed);
+                        L.f("Restore failed (SIM %1$d)", "فشلت الاستعادة (الشريحة %1$d)", sim.getSlotNumber()),
+                        msg, report, elapsed);
             }
         } catch (Throwable t) {
-            LogStore.err("Root 还原执行异常", t);
+            LogStore.err(L.t("Root restore error", "حدث خطأ في استعادة Root"), t);
             return new StealthResult(false, false, true, sim.subId,
-                    "还原失败 (SIM " + sim.getSlotNumber() + ")",
+                    L.f("Restore failed (SIM %1$d)", "فشلت الاستعادة (الشريحة %1$d)", sim.getSlotNumber()),
                     t.getClass().getSimpleName() + ": " + t.getMessage(),
                     String.valueOf(t),
                     System.currentTimeMillis() - t0);
@@ -829,8 +978,9 @@ public final class PrivClient {
     }
 
     /**
-     * Root 模式下先用零开销 TelephonyManager 快速轮询等待系统刷新，确认生效后再做 1 次完整 Root 审计回读，
-     * 避免轮询循环里反复 fork su。
+     * In Root mode, first poll quickly with the zero-cost TelephonyManager while
+     * waiting for the system to refresh, then do one full Root audit read-back
+     * once applied, avoiding repeated su forks inside the polling loop.
      */
     private static SimAuditInfo waitForRefreshFastThenFull(
             Context context,
@@ -910,33 +1060,37 @@ public final class PrivClient {
                 UiAutomationConnection uac = new UiAutomationConnection();
                 int userId = Process.myUid() / 100000;
 
-                // 优先使用 INSTR_FLAG_NO_RESTART (8)：完全不杀宿主进程，零闪退零重启！
+                // Prefer INSTR_FLAG_NO_RESTART (8): never kills the host process, zero crash/restart
                 boolean started = Boolean.TRUE.equals(
                         startInstr.invoke(am, cn, null, INSTR_FLAG_NO_RESTART, args, watcher, uac, userId, null));
                 if (!started) {
-                    LogStore.warn("INSTR_FLAG_NO_RESTART 被系统拒绝，尝试回退普通模式 (flags=0)");
+                    LogStore.warn(L.t("INSTR_FLAG_NO_RESTART rejected by the system; falling back to normal mode (flags=0)",
+                            "رفض النظام INSTR_FLAG_NO_RESTART؛ يتم الرجوع إلى الوضع العادي (flags=0)"));
                     started = Boolean.TRUE.equals(
                             startInstr.invoke(am, cn, null, 0, args, watcher, new UiAutomationConnection(), userId, null));
                 }
                 if (!started) {
                     Bundle err = new Bundle();
                     err.putBoolean("ok", false);
-                    err.putString("msg", "startInstrumentation 被系统拒绝（请确认 Shizuku 正常运行并已授权）");
+                    err.putString("msg", L.t("startInstrumentation was rejected by the system (make sure Shizuku is running and authorized)",
+                            "رفض النظام startInstrumentation (تأكد من تشغيل Shizuku ومنحه الإذن)"));
                     return err;
                 }
 
                 if (!latch.await(25L, TimeUnit.SECONDS)) {
                     Bundle err = new Bundle();
                     err.putBoolean("ok", false);
-                    err.putString("msg", "执行超时 (25s)，请检查 Shizuku 服务状态");
+                    err.putString("msg", L.t("Timed out (25s). Please check the Shizuku service status",
+                            "انتهت المهلة (25 ثانية). يرجى التحقق من حالة خدمة Shizuku"));
                     return err;
                 }
-                // 留 120ms 给 AMS 完成 ActiveInstrumentation 清理，防止背靠背调用竞态
+                // Leave 120ms for AMS to finish ActiveInstrumentation cleanup,
+                // preventing back-to-back call races
                 try { Thread.sleep(120L); } catch (InterruptedException ignored) {}
                 return holder[0];
             } catch (Throwable t) {
                 Throwable cause = t.getCause() != null ? t.getCause() : t;
-                LogStore.err("startInstrumentation 调用失败", cause);
+                LogStore.err(L.t("startInstrumentation call failed", "فشل استدعاء startInstrumentation"), cause);
                 Bundle err = new Bundle();
                 err.putBoolean("ok", false);
                 err.putString("msg", cause.getClass().getSimpleName() + ": " + cause.getMessage());

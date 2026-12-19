@@ -2,6 +2,7 @@ package com.simair.app.core;
 
 import android.content.Context;
 import android.util.Log;
+import com.simair.app.i18n.L;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -16,10 +17,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 双路持久化日志系统：
- * 1) App 专属外部存储（无需权限，Android 8-17 100% 可靠写入）；
- * 2) 同步镜像写入 /sdcard/Download/SIM_Air/sim_air.log（兼容旧路径查看）；
- * 3) 同时写入 Android Logcat (TAG = "SIM_Air") 与内存环形缓冲供 App 内实时查看。
+ * Dual-path persistent log system:
+ * 1) app-specific external storage (no permission needed, reliably writable
+ *    on Android 8-17);
+ * 2) mirrored to /sdcard/Download/SIM_Air/sim_air.log (legacy viewing path);
+ * 3) also written to Android Logcat (TAG = "SIM_Air") and an in-memory ring
+ *    buffer for live in-app viewing.
  */
 public final class LogStore {
     public static final String TAG = "SIM_Air";
@@ -51,6 +54,7 @@ public final class LogStore {
 
     public static void init(Context context) {
         if (context == null) return;
+        L.init(context);
         synchronized (LOCK) {
             if (primaryFile == null) {
                 File dir = context.getExternalFilesDir(null);
@@ -138,7 +142,8 @@ public final class LogStore {
             fos.write(line.getBytes(StandardCharsets.UTF_8));
             fos.flush();
         } catch (Throwable ignored) {
-            // 镜像路径在 Scoped Storage 下无权限时静默跳过，主路径始终可靠
+            // Silently skip the mirror path when Scoped Storage denies access;
+            // the primary path is always reliable
         } finally {
             if (fos != null) {
                 try { fos.close(); } catch (Throwable ignored) {}
@@ -234,6 +239,6 @@ public final class LogStore {
                 }
             } catch (Throwable ignored) {}
         }
-        info("日志已清空");
+        info(L.t("Log cleared", "تم مسح السجل"));
     }
 }

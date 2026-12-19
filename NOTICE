@@ -91,3 +91,31 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
+
+========================================================================
+ARABIC/ENGLISH FORK MODIFICATIONS (Apache License 2.0, Section 4(b))
+========================================================================
+
+This repository is a fork of SIM Air by ken-0819 (KeYanken),
+https://github.com/ken-0819/SIM-Air , version 3.0.0, maintained as an
+Arabic/English fork by abdulmalek-alsharafi
+(https://github.com/abdulmalek-alsharafi/SIM-Air).
+
+Changes made in this fork (version 3.1.0):
+  - Removed the Chinese language completely and replaced it with English
+    as the base language of the app (user interface, comments, logs and
+    documentation). This is a replacement, not an added language.
+  - Added a full Arabic localization with right-to-left layout support
+    throughout the interface and settings. Only two languages exist:
+    English and Arabic. The app follows the device language by default
+    (Arabic device -> Arabic, otherwise English) and provides an in-app
+    language switcher (System default / Arabic / English).
+  - Removed the in-app donate sheet and its QR code image.
+  - Pointed update checks and download links at this fork's releases.
+  - Rewrote README.md in English, added README.ar.md (Arabic), and added
+    a GitHub Actions build workflow.
+  - Bumped version to 3.1.0 (versionCode 38). This fork is signed with a
+    different key and cannot be installed over the upstream build.
+
+The original project attribution above and all third-party notices remain
+in full effect.

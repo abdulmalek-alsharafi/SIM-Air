@@ -25,16 +25,21 @@ import android.widget.TextView;
 import com.simair.app.core.AppMeta;
 import com.simair.app.core.OriginBackupStore;
 import com.simair.app.core.UpdateChecker;
+import com.simair.app.i18n.L;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Apple HIG 风格「更新日志」与「GitHub 检查更新」交互组件：
- * 1) showWhatsNewDialog：版本更新后首次进入应用自动弹出的居中更新日志卡片（仅弹一次）；
- * 2) showNewVersionDialog：自动检查到 GitHub 存在新版本时弹出的更新提醒卡片；
- * 3) showUpdateCenterSheet：完整的「更新日志与检查更新」底部抽屉（可手动检查、切换自动检查开关、浏览全版本日志）。
+ * Apple HIG style changelog and GitHub update-check components:
+ * 1) showWhatsNewDialog: centered changelog card on first launch after an
+ *    update (shown once per version);
+ * 2) showNewVersionDialog: update reminder when GitHub has a new version;
+ * 3) showUpdateCenterSheet: full changelog & update-check bottom sheet
+ *    (manual check, auto-check switch, browse every version's notes).
+ * Fetched release-notes bodies are shown as-is; only surrounding UI is
+ * localized here.
  */
 public final class UpdateSheet {
 
@@ -49,7 +54,8 @@ public final class UpdateSheet {
     private UpdateSheet() {}
 
     /**
-     * 更新后首次进入应用弹出的「What's New」更新日志弹窗（每版本仅弹一次）。
+     * "What's New" changelog dialog on first launch after an update
+     * (once per version).
      */
     public static void showWhatsNewDialog(
             final Context context,
@@ -80,6 +86,7 @@ public final class UpdateSheet {
         });
 
         FrameLayout root = new FrameLayout(context);
+        L.applyDirection(root);
         final View scrim = new View(context);
         scrim.setBackgroundColor(pal.dark ? 0xA6000000 : 0x5E000000);
         scrim.setAlpha(0f);
@@ -93,7 +100,7 @@ public final class UpdateSheet {
         card.setPadding(UiKit.dp(context, 22), UiKit.dp(context, 22), UiKit.dp(context, 22), UiKit.dp(context, 18));
         UiKit.applySoftElevation(card, context, pal, 24f);
 
-        // 顶部图标与版本微胶囊
+        // Top icon and version pill
         LinearLayout topRow = new LinearLayout(context);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -101,14 +108,15 @@ public final class UpdateSheet {
         FrameLayout iconBadge = AppleIcons.squircleBadge(context, pal.accent,
                 AppleIcons.Kind.SPARKLE_THEME, 0xFFFFFFFF, 38, 11);
         LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(UiKit.dp(context, 38), UiKit.dp(context, 38));
-        ibLp.rightMargin = UiKit.dp(context, 12);
+        ibLp.setMarginEnd(UiKit.dp(context, 12));
         topRow.addView(iconBadge, ibLp);
 
         LinearLayout headerTexts = new LinearLayout(context);
         headerTexts.setOrientation(LinearLayout.VERTICAL);
 
         TextView pill = new TextView(context);
-        pill.setText("NEW · v" + AppMeta.VERSION_NAME + (cur != null && !cur.date.isEmpty() ? ("  " + cur.date) : ""));
+        pill.setText(L.t("NEW", "جديد") + " \u00b7 v" + AppMeta.VERSION_NAME
+                + (cur != null && !cur.date.isEmpty() ? ("  " + cur.date) : ""));
         pill.setTextSize(11f);
         pill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         pill.setTextColor(pal.accentText);
@@ -118,7 +126,7 @@ public final class UpdateSheet {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView titleTv = new TextView(context);
-        titleTv.setText(AppMeta.APP_NAME + " 更新日志");
+        titleTv.setText(L.f("%1$s changelog", "سجلّ تغييرات %1$s", AppMeta.APP_NAME));
         titleTv.setTextSize(19f);
         titleTv.setTypeface(UiKit.boldTypeface(700));
         titleTv.setTextColor(pal.textPrimary);
@@ -136,7 +144,7 @@ public final class UpdateSheet {
         dvLp.bottomMargin = UiKit.dp(context, 12);
         card.addView(div);
 
-        // 本次更新要点列表
+        // Highlights of this update
         ScrollView sv = new ScrollView(context) {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -150,7 +158,7 @@ public final class UpdateSheet {
         LinearLayout listBox = new LinearLayout(context);
         listBox.setOrientation(LinearLayout.VERTICAL);
 
-        // 3.0 首次打开醒目提示：更名与独立包名，提醒删除旧版本
+        // 3.0 first-open notice: renamed app/package, delete the old version
         if (AppMeta.VERSION_NAME.startsWith("3.0")) {
             LinearLayout noticeBox = new LinearLayout(context);
             noticeBox.setOrientation(LinearLayout.VERTICAL);
@@ -167,11 +175,12 @@ public final class UpdateSheet {
             warnIv.setImageDrawable(AppleIcons.make(context, AppleIcons.Kind.WARN_TRIANGLE, pal.warn, 15.5f, 2.0f));
             LinearLayout.LayoutParams wiLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            wiLp.rightMargin = UiKit.dp(context, 7);
+            wiLp.setMarginEnd(UiKit.dp(context, 7));
             nHead.addView(warnIv, wiLp);
 
             TextView nTitle = new TextView(context);
-            nTitle.setText("重要提示 · 请手动删除旧版本");
+            nTitle.setText(L.t("Important \u00b7 please delete the old version manually",
+                    "تنبيه مهم \u00b7 يرجى حذف الإصدار القديم يدوياً"));
             nTitle.setTextSize(13.5f);
             nTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             nTitle.setTextColor(pal.warn);
@@ -179,7 +188,8 @@ public final class UpdateSheet {
             noticeBox.addView(nHead);
 
             TextView nBody = new TextView(context);
-            nBody.setText("本次 3.0 版本应用名称与安装包名均已变更，不会自动覆盖旧版本。为避免双版本冲突或后台自动恢复互相干扰，请将手机中原有的旧版本手动卸载删除。");
+            nBody.setText(L.t("In version 3.0 both the app name and package name changed, so it will not overwrite the old version automatically. To avoid dual-version conflicts or background auto-restore interference, please uninstall the old version from your phone manually.",
+                    "في الإصدار 3.0 تغيّر اسم التطبيق واسم الحزمة معاً، فلن يحلّ محل الإصدار القديم تلقائياً. ولتجنّب تعارض الإصدارين أو تداخل الاستعادة التلقائية في الخلفية، يرجى إلغاء تثبيت الإصدار القديم من هاتفك يدوياً."));
             nBody.setTextSize(12.6f);
             nBody.setLineSpacing(UiKit.dp(context, 2.8f), 1f);
             nBody.setTextColor(pal.textPrimary);
@@ -194,8 +204,8 @@ public final class UpdateSheet {
             listBox.addView(noticeBox, boxLp);
         }
 
-        if (cur != null && cur.items != null) {
-            for (int i = 0; i < cur.items.size(); i++) {
+        if (cur != null && cur.getItems() != null) {
+            for (int i = 0; i < cur.getItems().size(); i++) {
                 LinearLayout itemRow = new LinearLayout(context);
                 itemRow.setOrientation(LinearLayout.HORIZONTAL);
                 itemRow.setGravity(Gravity.TOP);
@@ -211,12 +221,12 @@ public final class UpdateSheet {
                 numTv.setTextColor(pal.accentText);
                 numTv.setBackground(UiKit.roundRect(context, pal.accentSoft, 999, 0, 0));
                 LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(UiKit.dp(context, 20), UiKit.dp(context, 20));
-                nLp.rightMargin = UiKit.dp(context, 10);
+                nLp.setMarginEnd(UiKit.dp(context, 10));
                 nLp.topMargin = UiKit.dp(context, 1);
                 itemRow.addView(numTv, nLp);
 
                 TextView txt = new TextView(context);
-                txt.setText(cur.items.get(i));
+                txt.setText(cur.getItems().get(i));
                 txt.setTextSize(13.5f);
                 txt.setLineSpacing(UiKit.dp(context, 3), 1f);
                 txt.setTextColor(pal.textPrimary);
@@ -233,7 +243,8 @@ public final class UpdateSheet {
         card.addView(sv, svLp);
 
         TextView tipTv = new TextView(context);
-        tipTv.setText("此提示仅在每次版本更新后首次进入时展示，后续随时可在「系统与关于 → 更新日志」查看。");
+        tipTv.setText(L.t("This notice appears only on first launch after each update; you can view it anytime later under System & About \u2192 Changelog.",
+                "يظهر هذا التنبيه فقط عند أول تشغيل بعد كل تحديث؛ ويمكنك عرضه لاحقاً في أي وقت من «النظام وحول التطبيق \u2190 سجلّ التغييرات»."));
         tipTv.setTextSize(11.5f);
         tipTv.setTextColor(pal.textHint);
         tipTv.setLineSpacing(UiKit.dp(context, 2), 1f);
@@ -242,12 +253,12 @@ public final class UpdateSheet {
         tpLp.bottomMargin = UiKit.dp(context, 14);
         card.addView(tipTv, tpLp);
 
-        // 底部按钮行
+        // Bottom button row
         LinearLayout btnRow = new LinearLayout(context);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
         TextView historyBtn = new TextView(context);
-        historyBtn.setText("全部日志");
+        historyBtn.setText(L.t("Full changelog", "سجلّ التغييرات الكامل"));
         historyBtn.setTextSize(14f);
         historyBtn.setGravity(Gravity.CENTER);
         historyBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -265,11 +276,11 @@ public final class UpdateSheet {
             }
         });
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.42f);
-        hLp.rightMargin = UiKit.dp(context, 10);
+        hLp.setMarginEnd(UiKit.dp(context, 10));
         btnRow.addView(historyBtn, hLp);
 
         TextView startBtn = new TextView(context);
-        startBtn.setText("开始使用");
+        startBtn.setText(L.t("Get started", "ابدأ الاستخدام"));
         startBtn.setTextSize(14.5f);
         startBtn.setGravity(Gravity.CENTER);
         startBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -315,7 +326,7 @@ public final class UpdateSheet {
     }
 
     /**
-     * 检测到 GitHub 有新版本时弹出的居中升级提醒弹窗。
+     * Centered upgrade reminder shown when GitHub has a new version.
      */
     public static void showNewVersionDialog(
             final Context context,
@@ -329,6 +340,7 @@ public final class UpdateSheet {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         FrameLayout root = new FrameLayout(context);
+        L.applyDirection(root);
         final View scrim = new View(context);
         scrim.setBackgroundColor(pal.dark ? 0xA6000000 : 0x5E000000);
         scrim.setAlpha(0f);
@@ -342,7 +354,7 @@ public final class UpdateSheet {
         card.setPadding(UiKit.dp(context, 22), UiKit.dp(context, 22), UiKit.dp(context, 22), UiKit.dp(context, 18));
         UiKit.applySoftElevation(card, context, pal, 24f);
 
-        // 顶部图标与版本对比
+        // Top icon and version comparison
         LinearLayout topRow = new LinearLayout(context);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -350,14 +362,14 @@ public final class UpdateSheet {
         FrameLayout iconBadge = AppleIcons.squircleBadge(context, pal.ok,
                 AppleIcons.Kind.UPDATE_ARROW, 0xFFFFFFFF, 38, 11);
         LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(UiKit.dp(context, 38), UiKit.dp(context, 38));
-        ibLp.rightMargin = UiKit.dp(context, 12);
+        ibLp.setMarginEnd(UiKit.dp(context, 12));
         topRow.addView(iconBadge, ibLp);
 
         LinearLayout headerTexts = new LinearLayout(context);
         headerTexts.setOrientation(LinearLayout.VERTICAL);
 
         TextView titleTv = new TextView(context);
-        titleTv.setText("发现 GitHub 新版本");
+        titleTv.setText(L.t("New GitHub version available", "يتوفر إصدار جديد على GitHub"));
         titleTv.setTextSize(18.5f);
         titleTv.setTypeface(UiKit.boldTypeface(700));
         titleTv.setTextColor(pal.textPrimary);
@@ -366,7 +378,8 @@ public final class UpdateSheet {
         String sizeInfo = res.apkSizeBytes > 0 ? (" · " + formatSize(res.apkSizeBytes)) : "";
         String dateInfo = !res.publishedDate.isEmpty() ? (" · " + res.publishedDate) : "";
         TextView verTv = new TextView(context);
-        verTv.setText("v" + res.currentVersion + "  →  v" + res.latestVersion + sizeInfo + dateInfo);
+        verTv.setText("v" + res.currentVersion + (L.isRtl() ? "  \u2190  " : "  \u2192  ")
+                + "v" + res.latestVersion + sizeInfo + dateInfo);
         verTv.setTextSize(12.5f);
         verTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         verTv.setTextColor(pal.ok);
@@ -388,7 +401,9 @@ public final class UpdateSheet {
         sv.setVerticalScrollBarEnabled(false);
         TextView notesTv = new TextView(context);
         notesTv.setText(res.releaseNotes.isEmpty()
-                ? ("GitHub 已发布 SIM Air v" + res.latestVersion + "，建议更新体验最新功能与修复。")
+                ? L.f("SIM Air v%1$s has been released on GitHub. Update to get the latest features and fixes.",
+                        "صدر SIM Air v%1$s على GitHub. حدّث للحصول على أحدث المزايا والإصلاحات.",
+                        res.latestVersion)
                 : res.releaseNotes);
         notesTv.setTextSize(13.2f);
         notesTv.setLineSpacing(UiKit.dp(context, 3.2f), 1f);
@@ -411,9 +426,9 @@ public final class UpdateSheet {
             }
         });
 
-        // 主下载按钮
+        // Primary download button
         TextView downloadBtn = new TextView(context);
-        downloadBtn.setText("立即下载 v" + res.latestVersion + " APK");
+        downloadBtn.setText(L.f("Download v%1$s APK now", "تنزيل APK الإصدار v%1$s الآن", res.latestVersion));
         downloadBtn.setTextSize(15f);
         downloadBtn.setGravity(Gravity.CENTER);
         downloadBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -434,12 +449,12 @@ public final class UpdateSheet {
         dlLp.bottomMargin = UiKit.dp(context, 10);
         card.addView(downloadBtn, dlLp);
 
-        // 次级按钮行：忽略此版本 | 稍后提醒
+        // Secondary row: ignore this version | remind later
         LinearLayout subRow = new LinearLayout(context);
         subRow.setOrientation(LinearLayout.HORIZONTAL);
 
         TextView ignoreBtn = new TextView(context);
-        ignoreBtn.setText("忽略此版本");
+        ignoreBtn.setText(L.t("Ignore this version", "تجاهل هذا الإصدار"));
         ignoreBtn.setTextSize(13.5f);
         ignoreBtn.setGravity(Gravity.CENTER);
         ignoreBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -455,11 +470,11 @@ public final class UpdateSheet {
             }
         });
         LinearLayout.LayoutParams igLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        igLp.rightMargin = UiKit.dp(context, 8);
+        igLp.setMarginEnd(UiKit.dp(context, 8));
         subRow.addView(ignoreBtn, igLp);
 
         TextView laterBtn = new TextView(context);
-        laterBtn.setText("稍后提醒");
+        laterBtn.setText(L.t("Remind me later", "ذكّرني لاحقاً"));
         laterBtn.setTextSize(13.5f);
         laterBtn.setGravity(Gravity.CENTER);
         laterBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -503,7 +518,7 @@ public final class UpdateSheet {
     }
 
     /**
-     * 完整的「更新日志与检查更新」底部抽屉。
+     * Full changelog & update-check bottom sheet.
      */
     public static void showUpdateCenterSheet(
             final Context context,
@@ -515,6 +530,7 @@ public final class UpdateSheet {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         final FrameLayout root = new FrameLayout(context);
+        L.applyDirection(root);
         final View scrim = new View(context);
         scrim.setBackgroundColor(pal.dark ? 0x99000000 : 0x5A000000);
         scrim.setAlpha(0f);
@@ -553,7 +569,7 @@ public final class UpdateSheet {
             public void onClick(View v) { dismiss.run(); }
         });
 
-        // 顶部抓手与标题
+        // Top handle and title
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -572,7 +588,7 @@ public final class UpdateSheet {
         header.addView(titleRow, trLp);
 
         TextView titleTv = new TextView(context);
-        titleTv.setText("更新日志与检查更新");
+        titleTv.setText(L.t("Changelog & update check", "سجلّ التغييرات وفحص التحديث"));
         titleTv.setTextSize(20f);
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleTv.setTextColor(pal.textPrimary);
@@ -586,7 +602,7 @@ public final class UpdateSheet {
         titleRow.addView(closeBtn);
         sheet.addView(header);
 
-        // 下拉手势关闭
+        // Drag down to dismiss
         header.setOnTouchListener(new View.OnTouchListener() {
             float downY;
             @Override
@@ -625,8 +641,8 @@ public final class UpdateSheet {
         sv.addView(body, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 1. GitHub 版本检查卡片
-        body.addView(makeSectionLabel(context, pal, "GitHub 版本检测", 4));
+        // 1. GitHub version-check card
+        body.addView(makeSectionLabel(context, pal, L.t("GitHub version check", "فحص إصدار GitHub"), 4));
 
         LinearLayout statusCard = new LinearLayout(context);
         statusCard.setOrientation(LinearLayout.VERTICAL);
@@ -653,28 +669,31 @@ public final class UpdateSheet {
         int badgeBg;
         String badgeText;
         if (latestResult != null && latestResult.ok && latestResult.hasUpdate) {
-            checkSub = "GitHub 已有新版 v" + latestResult.latestVersion + " 可用";
-            badgeText = "发现新版";
+            checkSub = L.f("Version v%1$s is available on GitHub",
+                    "الإصدار v%1$s متاح على GitHub", latestResult.latestVersion);
+            badgeText = L.t("Update available", "تحديث متاح");
             badgeColor = pal.ok;
             badgeBg = pal.okSoft;
         } else if (latestResult != null && latestResult.ok) {
-            checkSub = "已连接 GitHub（" + latestResult.sourceChannel + "）· 当前即为最新版";
-            badgeText = "已是最新";
+            checkSub = L.f("Connected to GitHub (%1$s) \u00b7 you are on the latest version",
+                    "متصل بـ GitHub (%1$s) \u00b7 أنت على أحدث إصدار", latestResult.sourceChannel);
+            badgeText = L.t("Up to date", "محدّث");
             badgeColor = pal.accentText;
             badgeBg = pal.accentSoft;
         } else if (latestResult != null && !latestResult.ok && !latestResult.errorMsg.isEmpty()) {
-            checkSub = "上次检查失败：" + latestResult.errorMsg;
-            badgeText = "检查失败";
+            checkSub = L.f("Last check failed: %1$s", "فشل آخر فحص: %1$s", latestResult.errorMsg);
+            badgeText = L.t("Check failed", "فشل الفحص");
             badgeColor = pal.warn;
             badgeBg = pal.warnSoft;
         } else if (lastCheckMs > 0L) {
-            checkSub = "上次检查：" + new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(lastCheckMs));
+            checkSub = L.f("Last checked: %1$s", "آخر فحص: %1$s",
+                    new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(lastCheckMs)));
             badgeText = "v" + AppMeta.VERSION_NAME;
             badgeColor = pal.textSecondary;
             badgeBg = pal.surfaceAlt;
         } else {
-            checkSub = "来源：github.com/ken-0819/SIM-Air";
-            badgeText = "未检查";
+            checkSub = L.f("Source: %1$s", "المصدر: %1$s", AppMeta.GITHUB_REPO_SHORT);
+            badgeText = L.t("Not checked", "لم يُفحص");
             badgeColor = pal.textSecondary;
             badgeBg = pal.surfaceAlt;
         }
@@ -699,7 +718,7 @@ public final class UpdateSheet {
         verRow.addView(badge);
         statusCard.addView(verRow);
 
-        // 操作按钮行
+        // Action button row
         LinearLayout actRow = new LinearLayout(context);
         actRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
@@ -708,7 +727,7 @@ public final class UpdateSheet {
 
         if (latestResult != null && latestResult.ok && latestResult.hasUpdate) {
             TextView dlBtn = new TextView(context);
-            dlBtn.setText("下载 v" + latestResult.latestVersion);
+            dlBtn.setText(L.f("Download v%1$s", "تنزيل v%1$s", latestResult.latestVersion));
             dlBtn.setTextSize(13.5f);
             dlBtn.setGravity(Gravity.CENTER);
             dlBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -725,12 +744,12 @@ public final class UpdateSheet {
                 }
             });
             LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            dLp.rightMargin = UiKit.dp(context, 8);
+            dLp.setMarginEnd(UiKit.dp(context, 8));
             actRow.addView(dlBtn, dLp);
         }
 
         TextView checkBtn = new TextView(context);
-        checkBtn.setText("检查 GitHub 更新");
+        checkBtn.setText(L.t("Check GitHub for updates", "فحص تحديثات GitHub"));
         checkBtn.setTextSize(13.5f);
         checkBtn.setGravity(Gravity.CENTER);
         checkBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -757,12 +776,12 @@ public final class UpdateSheet {
             }
         });
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        if (!hasUpdate) cLp.rightMargin = UiKit.dp(context, 8);
+        if (!hasUpdate) cLp.setMarginEnd(UiKit.dp(context, 8));
         actRow.addView(checkBtn, cLp);
 
         if (!hasUpdate) {
             TextView relBtn = new TextView(context);
-            relBtn.setText("GitHub Releases");
+            relBtn.setText(L.t("GitHub Releases", "إصدارات GitHub"));
             relBtn.setTextSize(13.5f);
             relBtn.setGravity(Gravity.CENTER);
             relBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -785,7 +804,7 @@ public final class UpdateSheet {
 
         statusCard.addView(actRow, arLp);
 
-        // 启动自动检查更新开关行
+        // Auto-check-on-launch switch row
         View sep = UiKit.makeHairline(context, pal, 0);
         LinearLayout.LayoutParams sepLp = (LinearLayout.LayoutParams) sep.getLayoutParams();
         sepLp.topMargin = UiKit.dp(context, 14);
@@ -799,14 +818,15 @@ public final class UpdateSheet {
         LinearLayout swTexts = new LinearLayout(context);
         swTexts.setOrientation(LinearLayout.VERTICAL);
         TextView swTitle = new TextView(context);
-        swTitle.setText("启动时自动检查 GitHub 更新");
+        swTitle.setText(L.t("Check GitHub for updates on launch", "فحص تحديثات GitHub عند التشغيل"));
         swTitle.setTextSize(14.5f);
         swTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         swTitle.setTextColor(pal.textPrimary);
         swTexts.addView(swTitle);
 
         TextView swSub = new TextView(context);
-        swSub.setText("打开应用自动静默查询 GitHub 是否有新版发布");
+        swSub.setText(L.t("Silently query GitHub for a new release when the app opens",
+                "الاستعلام بصمت من GitHub عن إصدار جديد عند فتح التطبيق"));
         swSub.setTextSize(11.8f);
         swSub.setTextColor(pal.textSecondary);
         swTexts.addView(swSub);
@@ -825,9 +845,11 @@ public final class UpdateSheet {
         statusCard.addView(swRow);
         body.addView(statusCard);
 
-        // 2. 若远端检测到比当前更新的版本，置顶展示远端 Release Notes
+        // 2. Remote release notes pinned on top when a newer version exists
         if (latestResult != null && latestResult.ok && latestResult.hasUpdate) {
-            body.addView(makeSectionLabel(context, pal, "GitHub 最新版本说明 (v" + latestResult.latestVersion + ")", 18));
+            body.addView(makeSectionLabel(context, pal,
+                    L.f("Latest GitHub release notes (v%1$s)",
+                            "ملاحظات أحدث إصدار على GitHub (v%1$s)", latestResult.latestVersion), 18));
             LinearLayout remoteCard = new LinearLayout(context);
             remoteCard.setOrientation(LinearLayout.VERTICAL);
             remoteCard.setBackground(UiKit.roundRect(context, pal.surface, pal.cardRadiusDp, pal.ok, 1.0f));
@@ -835,7 +857,9 @@ public final class UpdateSheet {
 
             TextView remoteBody = new TextView(context);
             remoteBody.setText(latestResult.releaseNotes.isEmpty()
-                    ? ("GitHub 已发布 v" + latestResult.latestVersion + "，可点击上方按钮下载更新。")
+                    ? L.f("v%1$s has been released on GitHub; tap the button above to download the update.",
+                            "صدر v%1$s على GitHub؛ اضغط الزر أعلاه لتنزيل التحديث.",
+                            latestResult.latestVersion)
                     : latestResult.releaseNotes);
             remoteBody.setTextSize(13f);
             remoteBody.setLineSpacing(UiKit.dp(context, 3), 1f);
@@ -844,8 +868,8 @@ public final class UpdateSheet {
             body.addView(remoteCard);
         }
 
-        // 3. 完整版本历史更新日志时间线
-        body.addView(makeSectionLabel(context, pal, "历史更新日志", 18));
+        // 3. Full version-history changelog timeline
+        body.addView(makeSectionLabel(context, pal, L.t("Changelog history", "سجلّ تغييرات الإصدارات"), 18));
 
         List<UpdateChecker.ChangelogEntry> entries = UpdateChecker.getLocalChangelog();
         for (int idx = 0; idx < entries.size(); idx++) {
@@ -869,9 +893,9 @@ public final class UpdateSheet {
             vTv.setTextColor(pal.textPrimary);
             head.addView(vTv);
 
-            if (entry.tag != null && !entry.tag.isEmpty()) {
+            if (entry.getTag() != null && !entry.getTag().isEmpty()) {
                 TextView tagTv = new TextView(context);
-                tagTv.setText(entry.tag);
+                tagTv.setText(entry.getTag());
                 tagTv.setTextSize(11f);
                 tagTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                 boolean isCur = idx == 0;
@@ -880,7 +904,7 @@ public final class UpdateSheet {
                 tagTv.setBackground(UiKit.roundRect(context, isCur ? pal.accentSoft : pal.surfaceAlt, 999, 0, 0));
                 LinearLayout.LayoutParams tgLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                tgLp.leftMargin = UiKit.dp(context, 8);
+                tgLp.setMarginStart(UiKit.dp(context, 8));
                 head.addView(tagTv, tgLp);
             }
 
@@ -895,8 +919,8 @@ public final class UpdateSheet {
             head.addView(dateTv);
             logCard.addView(head);
 
-            if (entry.items != null) {
-                for (int j = 0; j < entry.items.size(); j++) {
+            if (entry.getItems() != null) {
+                for (int j = 0; j < entry.getItems().size(); j++) {
                     LinearLayout ptRow = new LinearLayout(context);
                     ptRow.setOrientation(LinearLayout.HORIZONTAL);
                     ptRow.setGravity(Gravity.TOP);
@@ -908,11 +932,11 @@ public final class UpdateSheet {
                     dot.setBackground(UiKit.circle(idx == 0 ? pal.accent : pal.textHint));
                     LinearLayout.LayoutParams dtLp = new LinearLayout.LayoutParams(UiKit.dp(context, 5.5f), UiKit.dp(context, 5.5f));
                     dtLp.topMargin = UiKit.dp(context, 7);
-                    dtLp.rightMargin = UiKit.dp(context, 9);
+                    dtLp.setMarginEnd(UiKit.dp(context, 9));
                     ptRow.addView(dot, dtLp);
 
                     TextView itemTv = new TextView(context);
-                    itemTv.setText(entry.items.get(j));
+                    itemTv.setText(entry.getItems().get(j));
                     itemTv.setTextSize(13f);
                     itemTv.setLineSpacing(UiKit.dp(context, 2.8f), 1f);
                     itemTv.setTextColor(pal.textSecondary);
@@ -952,7 +976,7 @@ public final class UpdateSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = UiKit.dp(ctx, topMarginDp);
         lp.bottomMargin = UiKit.dp(ctx, 8);
-        lp.leftMargin = UiKit.dp(ctx, 10);
+        lp.setMarginStart(UiKit.dp(ctx, 10));
         tv.setLayoutParams(lp);
         return tv;
     }

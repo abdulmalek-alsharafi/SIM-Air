@@ -7,37 +7,52 @@ import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.WindowManager;
+import com.simair.app.i18n.L;
 import java.lang.reflect.Method;
 import java.util.Locale;
 
 /**
- * 全维度设备、Android 版本 (API 26-37+) 与国产/国际定制系统 (ROM) 自动识别引擎。
- * 纯只读探测，零额外权限，在 Android 8 ~ Android 17 上 100% 稳定运行。
+ * Full device, Android version (API 26-37+) and vendor/international custom
+ * ROM auto-detection engine. Purely read-only probing, zero extra
+ * permissions, stable across Android 8 to Android 17.
  */
 public final class DeviceEnvDetector {
 
     public enum RomFamily {
-        ORIGIN_OS("OriginOS", "原子光感"),
-        FUNTOUCH_OS("Funtouch OS", "轻盈流光"),
-        HYPER_OS("HyperOS", "澎湃通透"),
-        MIUI("MIUI", "经典轻盈"),
-        COLOR_OS("ColorOS", "水生流体"),
-        OXYGEN_OS("OxygenOS", "无负担极简"),
-        REALME_UI("realme UI", "跃动清透"),
-        ONE_UI("One UI", "大留白单手"),
-        HARMONY_OS("HarmonyOS", "鸿蒙流光"),
-        EMUI("EMUI", "静谧光影"),
-        MAGIC_OS("MagicOS", "雅致流光"),
-        FLYME("Flyme", "清雅呼吸"),
-        NOTHING_OS("Nothing OS", "极简秩序"),
-        PIXEL_AOSP("Pixel / Android", "动态取色");
+        ORIGIN_OS("OriginOS", "Atomic glow", "توهّج ذرّي"),
+        FUNTOUCH_OS("Funtouch OS", "Light and flowing", "خفيف وانسيابي"),
+        HYPER_OS("HyperOS", "Bold translucency", "شفافية جريئة"),
+        MIUI("MIUI", "Classic lightness", "خفة كلاسيكية"),
+        COLOR_OS("ColorOS", "Aquatic fluidity", "انسيابية مائية"),
+        OXYGEN_OS("OxygenOS", "Burden-free minimalism", "بساطة بلا أعباء"),
+        REALME_UI("realme UI", "Vibrant clarity", "صفاء نابض"),
+        ONE_UI("One UI", "Spacious, one-handed", "مساحة واسعة بيد واحدة"),
+        HARMONY_OS("HarmonyOS", "Harmony glow", "توهّج متناغم"),
+        EMUI("EMUI", "Serene light and shadow", "ضوء وظل هادئان"),
+        MAGIC_OS("MagicOS", "Elegant glow", "توهّج أنيق"),
+        FLYME("Flyme", "Elegant breathing space", "مساحة تنفّس أنيقة"),
+        NOTHING_OS("Nothing OS", "Minimal order", "نظام بسيط"),
+        PIXEL_AOSP("Pixel / Android", "Dynamic color", "ألوان ديناميكية");
 
         public final String displayName;
+        /** English base style tag; kept for existing callers. Prefer {@link #getStyleTag()}. */
         public final String styleTag;
+        public final String styleTagAr;
 
-        RomFamily(String displayName, String styleTag) {
+        RomFamily(String displayName, String styleTag, String styleTagAr) {
             this.displayName = displayName;
             this.styleTag = styleTag;
+            this.styleTagAr = styleTagAr;
+        }
+
+        /** Brand display name (not localized). */
+        public String getDisplayName() {
+            return displayName;
+        }
+
+        /** Localized style tag for display. */
+        public String getStyleTag() {
+            return L.t(styleTag, styleTagAr);
         }
     }
 
@@ -59,7 +74,7 @@ public final class DeviceEnvDetector {
         public final int densityDpi;
         public final float refreshRateHz;
 
-        // 按 Android 版本自动判定的能力集
+        // Capability set derived automatically from the Android version
         public final boolean supportsDisplayCutout;     // API 28+
         public final boolean supportsSpotShadow;        // API 28+
         public final boolean supportsGestureNavApi;     // API 29+
@@ -69,7 +84,7 @@ public final class DeviceEnvDetector {
         public final boolean supportsRoundedCorners;    // API 31+
         public final boolean isAndroid14Plus;           // API 34+
         public final boolean isCompactScreen;           // sw < 360dp
-        public final boolean isWideScreen;              // sw >= 600dp (折叠屏展开/平板)
+        public final boolean isWideScreen;              // sw >= 600dp (unfolded foldable / tablet)
 
         public DeviceProfile(
                 RomFamily romFamily,
@@ -127,12 +142,18 @@ public final class DeviceEnvDetector {
         }
 
         public String getAndroidTierDesc() {
-            if (sdkInt >= 35) return "新一代系统 · 全面屏安全区 + 高阶毛玻璃 + 物理圆角同心适配";
-            if (sdkInt >= 34) return "Android 14 · 现代全屏安全区 + 窗口背景模糊 + 动态取色";
-            if (sdkInt >= 31) return "Android 12–13 · 硬件毛玻璃 + 动态壁纸取色 + 屏幕圆角对齐";
-            if (sdkInt >= 30) return "Android 11 · WindowInsetsController 沉浸栏 + 轻量玻璃层";
-            if (sdkInt >= 29) return "Android 10 · 全面屏手势沉浸适配 + 深浅色跟随";
-            return "Android 8–9 · 经典兼容渲染层 + 零崩溃降级视觉引擎";
+            if (sdkInt >= 35) return L.t("Next-generation system \u00b7 full-screen safe areas + advanced frosted glass + concentric physical-corner adaptation",
+                    "نظام من الجيل الجديد \u00b7 مناطق آمنة بملء الشاشة + زجاج مصنفر متقدم + تكيّف متّحد المركز مع الزوايا الفعلية");
+            if (sdkInt >= 34) return L.t("Android 14 \u00b7 modern full-screen safe areas + window background blur + dynamic color",
+                    "Android 14 \u00b7 مناطق آمنة حديثة بملء الشاشة + تمويه خلفية النوافذ + ألوان ديناميكية");
+            if (sdkInt >= 31) return L.t("Android 12-13 \u00b7 hardware frosted glass + wallpaper dynamic color + screen-corner alignment",
+                    "Android 12-13 \u00b7 زجاج مصنفر بالعتاد + ألوان ديناميكية من الخلفية + محاذاة زوايا الشاشة");
+            if (sdkInt >= 30) return L.t("Android 11 \u00b7 WindowInsetsController immersive bars + lightweight glass layer",
+                    "Android 11 \u00b7 أشرطة غامرة عبر WindowInsetsController + طبقة زجاجية خفيفة");
+            if (sdkInt >= 29) return L.t("Android 10 \u00b7 full-screen gesture immersion + light/dark theme following",
+                    "Android 10 \u00b7 انغماس بإيماءات ملء الشاشة + تتبّع المظهر الفاتح والداكن");
+            return L.t("Android 8-9 \u00b7 classic compatibility rendering layer + zero-crash degraded visual engine",
+                    "Android 8-9 \u00b7 طبقة عرض توافقية كلاسيكية + محرك بصري مخفّض دون أعطال");
         }
     }
 
@@ -141,6 +162,7 @@ public final class DeviceEnvDetector {
     private DeviceEnvDetector() {}
 
     public static DeviceProfile detect(Context context) {
+        L.init(context);
         if (cached != null) return cached;
         DeviceProfile profile = buildProfile(context);
         cached = profile;
@@ -148,6 +170,7 @@ public final class DeviceEnvDetector {
     }
 
     public static DeviceProfile refresh(Context context) {
+        L.init(context);
         cached = buildProfile(context);
         return cached;
     }
@@ -180,7 +203,7 @@ public final class DeviceEnvDetector {
             }
         }
 
-        // 屏幕分辨率、swDp 与刷新率
+        // Screen resolution, smallest-width dp and refresh rate
         int widthPx = 1080;
         int heightPx = 2400;
         int swDp = 390;
@@ -275,7 +298,7 @@ public final class DeviceEnvDetector {
                 String label = !vivoDisplay.isEmpty() ? vivoDisplay : ("Funtouch OS" + (vivoOsVer.isEmpty() ? "" : " " + vivoOsVer));
                 return new RomResult(RomFamily.FUNTOUCH_OS, label, firstNonEmpty(vivoDisplay, vivoOsVer));
             }
-            // 国内 vivo/iQOO 默认 OriginOS
+            // Domestic (CN) vivo/iQOO defaults to OriginOS
             String region = getProp("ro.product.country.region").toUpperCase(Locale.ROOT);
             if (region.startsWith("CN") || mLow.contains("vivo")) {
                 String label = !vivoDisplay.isEmpty() ? vivoDisplay : "OriginOS";

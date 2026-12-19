@@ -1,22 +1,53 @@
 package com.simair.app.priv;
 
+import com.simair.app.i18n.L;
+
 /**
- * 提权通道模式定义：
- * - AUTO：智能自动，按设备环境与授权状态无缝选择 Shizuku 或原生 Root；
- * - SHIZUKU：强制使用 Shizuku 免 Root 通道；
- * - ROOT：强制使用原生 Root (su + 独立 UID 0 特权进程) 直连通道，完全免安装/免启动 Shizuku。
+ * Privilege channel modes:
+ * - AUTO: smart automatic selection between Shizuku and native Root,
+ *   based on the device environment and grant state;
+ * - SHIZUKU: force the Shizuku no-Root channel;
+ * - ROOT: force the native Root channel (su + a separate UID 0 privileged
+ *   process), with no need to install or start Shizuku.
+ *
+ * The public title/desc fields hold the English base text; use
+ * localizedTitle()/localizedDesc() for display so the text follows the
+ * active language (enum constants must not call L.t at class-load time).
  */
 public enum PrivMode {
-    AUTO("智能自动", "自动识别 Shizuku 与原生 Root 通道"),
-    ROOT("原生 Root 模式", "su + 独立 UID 0 进程直连，无需 Shizuku"),
-    SHIZUKU("Shizuku 模式", "免 Root 无线调试 / ADB 提权通道");
+    AUTO("Smart automatic",
+            "التلقائي الذكي",
+            "Automatically detects the Shizuku and native Root channels",
+            "يكتشف تلقائياً قناتي Shizuku وRoot الأصلية"),
+    ROOT("Native Root mode",
+            "وضع Root الأصلي",
+            "Direct su + separate UID 0 process, no Shizuku needed",
+            "اتصال مباشر عبر su وعملية منفصلة بصلاحية UID 0، دون الحاجة إلى Shizuku"),
+    SHIZUKU("Shizuku mode",
+            "وضع Shizuku",
+            "No-Root wireless debugging / ADB privilege channel",
+            "قناة صلاحيات عبر التصحيح اللاسلكي / ADB دون Root");
 
+    /** English base title. Prefer localizedTitle() for display. */
     public final String title;
+    public final String titleAr;
+    /** English base description. Prefer localizedDesc() for display. */
     public final String desc;
+    public final String descAr;
 
-    PrivMode(String title, String desc) {
+    PrivMode(String title, String titleAr, String desc, String descAr) {
         this.title = title;
+        this.titleAr = titleAr;
         this.desc = desc;
+        this.descAr = descAr;
+    }
+
+    public String localizedTitle() {
+        return L.t(title, titleAr);
+    }
+
+    public String localizedDesc() {
+        return L.t(desc, descAr);
     }
 
     public static PrivMode parse(String raw) {

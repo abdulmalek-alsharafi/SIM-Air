@@ -14,6 +14,7 @@ import com.simair.app.core.LogStore;
 import com.simair.app.core.OriginBackupStore;
 import com.simair.app.core.SimInspector;
 import com.simair.app.core.SimOriginResolver;
+import com.simair.app.i18n.L;
 import com.simair.app.model.SimAuditInfo;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -27,7 +28,8 @@ import rikka.shizuku.Shizuku;
 import rikka.shizuku.ShizukuBinderWrapper;
 
 /**
- * 4 层协同 SIM 深度掩埋、双卡批处理自动恢复与精准还原引擎（在 Shell 权限委派上下文中运行）。
+ * Four-layer coordinated SIM deep-apply, dual-SIM batch auto-restore and
+ * precise restore engine (runs in the delegated shell-permission context).
  */
 public final class PrivRunner {
     public static final int ACTION_SET = 0;
@@ -35,7 +37,7 @@ public final class PrivRunner {
     public static final int ACTION_BATCH_SET = 2;
 
     private static final String[] CN_PLMNS = {
-            "46000", "46001", "46002", "46003", "46004",
+        "46000", "46001", "46002", "46003", "46004",
             "46005", "46006", "46007", "46008", "46009",
             "46011", "46015", "46020"
     };
@@ -55,6 +57,7 @@ public final class PrivRunner {
 
     public static Bundle run(Context context, Bundle args) {
         long startMs = System.currentTimeMillis();
+        L.init(context);
         LogStore.init(context);
         bypassHiddenApi();
         waitForShizuku();
@@ -93,10 +96,9 @@ public final class PrivRunner {
             String lastCarrier = strArg(args, "lastCarrier");
             String lastMccMnc = strArg(args, "lastMccMnc");
 
-            LogStore.info("==== SIM Air 执行开始 action=" + (action == ACTION_RESET ? "RESET" : "SET")
-                    + " sub=" + subId + " slot=" + slotIndex
-                    + " iso=" + iso + " carrier=" + carrier
-                    + " mccMnc=" + mccMnc + " deep=" + deepMode + " ====");
+            LogStore.info(L.f("==== SIM Air run started action=%1$s sub=%2$d slot=%3$d iso=%4$s carrier=%5$s mccMnc=%6$s deep=%7$s ====",
+                    "==== SIM Air بدء التنفيذ action=%1$s sub=%2$d slot=%3$d iso=%4$s carrier=%5$s mccMnc=%6$s deep=%7$s ====",
+                    action == ACTION_RESET ? "RESET" : "SET", subId, slotIndex, iso, carrier, mccMnc, deepMode));
 
             if (action == ACTION_RESET) {
                 return runSingleReset(context, subId, slotIndex,
@@ -123,24 +125,29 @@ public final class PrivRunner {
                 out.putString("afterNetName", outcome.after.networkOperatorName);
                 out.putString("brandOverrideErr", outcome.brandOverrideErr);
                 out.putString("msg", overallOk
-                        ? ("完成 " + outcome.okLayers + "/" + outcome.totalLayers + " 层 · SIM 隐蔽度 " + outcome.after.getSimStealthScore() + "/6")
-                        : (outcome.coreErr != null ? outcome.coreErr : "未知错误"));
+                        ? L.f("Completed %1$d/%2$d layers · SIM stealth score %3$d/6",
+                        "اكتملت %1$d/%2$d طبقة · درجة إخفاء الشريحة %3$d/6",
+                        outcome.okLayers, outcome.totalLayers, outcome.after.getSimStealthScore())
+                        : (outcome.coreErr != null ? outcome.coreErr : L.t("Unknown error", "خطأ غير معروف")));
                 out.putString("detail", report);
 
                 if (overallOk) {
-                    LogStore.ok("==== SIM Air 执行成功 (" + outcome.okLayers + "/" + outcome.totalLayers + " 层, "
-                            + elapsed + "ms, score=" + outcome.after.getSimStealthScore() + "/6) ====");
+                    LogStore.ok(L.f("==== SIM Air run succeeded (%1$d/%2$d layers, %3$dms, score=%4$d/6) ====",
+                            "==== SIM Air نجح التنفيذ (%1$d/%2$d طبقة، %3$dms، الدرجة=%4$d/6) ====",
+                            outcome.okLayers, outcome.totalLayers, elapsed, outcome.after.getSimStealthScore()));
                 } else {
-                    LogStore.err("==== SIM Air 执行失败 (" + elapsed + "ms): " + outcome.coreErr + " ====", null);
+                    LogStore.err(L.f("==== SIM Air run failed (%1$dms): %2$s ====",
+                            "==== SIM Air فشل التنفيذ (%1$dms): %2$s ====", elapsed, outcome.coreErr), null);
                 }
                 return out;
             }
 
         } catch (Throwable t) {
-            LogStore.err("特权执行异常", t);
+            LogStore.err(L.t("Privileged run error", "حدث خطأ في التنفيذ ذي الصلاحيات"), t);
             out.putBoolean("ok", false);
             out.putString("msg", simplifyErr(t));
-            out.putString("detail", "异常类型: " + t.getClass().getName() + "\n原因: " + t.getMessage());
+            out.putString("detail", L.f("Exception type: %1$s\nCause: %2$s",
+                    "نوع الاستثناء: %1$s\nالسبب: %2$s", t.getClass().getName(), t.getMessage()));
             out.putLong("elapsedMs", System.currentTimeMillis() - startMs);
             return out;
         } finally {
@@ -156,7 +163,8 @@ public final class PrivRunner {
         Bundle out = new Bundle();
         int count = intArg(args, "count", 0);
         String trigger = strArg(args, "trigger");
-        LogStore.info("==== SIM Air 自动恢复批处理开始 trigger=" + trigger + " count=" + count + " ====");
+        LogStore.info(L.f("==== SIM Air auto-restore batch started trigger=%1$s count=%2$d ====",
+                "==== SIM Air بدء دفعة الاستعادة التلقائية trigger=%1$s count=%2$d ====", trigger, count));
 
         int okSims = 0;
         int partialSims = 0;
@@ -186,7 +194,8 @@ public final class PrivRunner {
             summarySb.append(simTag);
 
             if (detailSb.length() > 0) detailSb.append("\n\n");
-            detailSb.append("【SIM ").append(slotIndex + 1).append(" · sub=").append(subId).append("】\n")
+            detailSb.append(L.f("[SIM %1$d · sub=%2$d]\n", "[الشريحة %1$d · sub=%2$d]\n",
+                            slotIndex + 1, subId))
                     .append(buildSingleReport(subId, outcome.notes, outcome.before, outcome.after));
 
             if (outcome.coreOk) {
@@ -208,13 +217,16 @@ public final class PrivRunner {
         out.putLong("elapsedMs", elapsed);
         out.putString("msg", okSims > 0
                 ? summarySb.toString()
-                : (firstErr != null ? firstErr : "未恢复任何 SIM 卡"));
+                : (firstErr != null ? firstErr : L.t("No SIM was restored", "لم تتم استعادة أي شريحة")));
         out.putString("detail", detailSb.toString().trim());
 
         if (okSims > 0) {
-            LogStore.ok("==== SIM Air 自动恢复完成 (" + okSims + "/" + count + " 卡, " + elapsed + "ms): " + summarySb + " ====");
+            LogStore.ok(L.f("==== SIM Air auto-restore complete (%1$d/%2$d SIMs, %3$dms): %4$s ====",
+                    "==== SIM Air اكتملت الاستعادة التلقائية (%1$d/%2$d شريحة، %3$dms): %4$s ====",
+                    okSims, count, elapsed, summarySb.toString()));
         } else {
-            LogStore.err("==== SIM Air 自动恢复失败 (" + elapsed + "ms): " + firstErr + " ====", null);
+            LogStore.err(L.f("==== SIM Air auto-restore failed (%1$dms): %2$s ====",
+                    "==== SIM Air فشلت الاستعادة التلقائية (%1$dms): %2$s ====", elapsed, firstErr), null);
         }
         return out;
     }
@@ -231,31 +243,37 @@ public final class PrivRunner {
             String simSt = SimInspector.getSimStateLabel(context, slotIndex);
             String pIso = SimInspector.readTelephonyProp(phoneId, slotIndex, "gsm.sim.operator.iso-country");
             String pOp = SimInspector.readTelephonyProp(phoneId, slotIndex, "gsm.sim.operator.numeric");
-            LogStore.warn("SIM 诊断 slot=" + slotIndex + " phoneId=" + phoneId + " sub=" + subId
-                    + " state=" + simSt + " propIso=" + fmtVal(pIso) + " propOp=" + fmtVal(pOp));
+            LogStore.warn(L.f("SIM diagnostics slot=%1$d phoneId=%2$d sub=%3$d state=%4$s propIso=%5$s propOp=%6$s",
+                    "تشخيص الشريحة slot=%1$d phoneId=%2$d sub=%3$d state=%4$s propIso=%5$s propOp=%6$s",
+                    slotIndex, phoneId, subId, simSt, fmtVal(pIso), fmtVal(pOp)));
         }
 
-        // Layer 1: 深度模式覆写 SIM MCC/MNC/PNN/SPN -> 改写 getSimOperator() & CarrierId!
+        // Layer 1: deep mode overrides SIM MCC/MNC/PNN/SPN -> rewrites getSimOperator() & CarrierId
         if (deepMode && mccMnc.length() >= 5 && mccMnc.length() <= 6) {
             r.totalLayers++;
             String nameArg = carrier.isEmpty() ? null : carrier;
             String l1Err = invokeCarrierTestOverride(subId, mccMnc, nameArg, nameArg);
             if (l1Err == null) {
                 r.okLayers++;
-                r.notes.add("✓ [深度层] SIM MCC/MNC & CarrierId 已掩埋为 " + mccMnc);
+                r.notes.add(L.f("✓ [Deep layer] SIM MCC/MNC & CarrierId applied as %1$s",
+                        "✓ [الطبقة العميقة] طُبّق MCC/MNC ومعرّف المشغّل للشريحة بصيغة %1$s", mccMnc));
                 LogStore.ok("Layer1(CarrierTestOverride) -> mccmnc=" + mccMnc + " spn=" + carrier);
-                // 等待 CarrierResolver 完成匹配广播，避免冲掉随后写入的 CarrierConfig
+                // Wait for CarrierResolver to finish its matching broadcast so it does not
+                // wipe the CarrierConfig written next
                 sleepQuiet(320);
             } else {
-                r.notes.add("! [深度层] MCC/MNC 覆写受限: " + l1Err);
+                r.notes.add(L.f("! [Deep layer] MCC/MNC override limited: %1$s",
+                        "! [الطبقة العميقة] تجاوز MCC/MNC محدود: %1$s", l1Err));
                 LogStore.warn("Layer1(CarrierTestOverride) rejected: " + l1Err);
             }
         }
 
-        // Layer 2: 全维度 CarrierConfig 覆盖 (ISO + SPN + PNN + OPL + SPDI + EHPLMN + 防漫游)
-        // Android 15/16/17 (API 35+，含澎湃OS 2/3/4) 直接使用单次运行时覆写 (persistent=false)，
-        // 严禁在单次应用内重复叠写 overrideConfig 或强行调用 updateConfigForPhoneId("LOADED")，
-        // 防止触发澎湃OS 3 / 高版本 ROM 的 Telephony/基带重载异常与看门狗关机。
+        // Layer 2: full-dimension CarrierConfig override (ISO + SPN + PNN + OPL + SPDI + EHPLMN + anti-roaming)
+        // Android 15/16/17 (API 35+, incl. HyperOS 2/3/4) uses a single runtime
+        // override (persistent=false) directly. Never stack overrideConfig repeatedly
+        // within one apply or force updateConfigForPhoneId("LOADED"), to avoid
+        // triggering Telephony/baseband reload faults and watchdog shutdowns on
+        // HyperOS 3 / newer ROMs.
         r.totalLayers++;
         PersistableBundle pb = buildStealthCarrierConfig(iso, carrier, shortName, mccMnc, r.before.networkOperator);
         boolean allowPersistent = Build.VERSION.SDK_INT < 35;
@@ -263,39 +281,47 @@ public final class PrivRunner {
         if (l2Err == null) {
             r.coreOk = true;
             r.okLayers++;
-            r.notes.add("✓ [配置层] CarrierConfig 全维度覆写 (" + pb.size() + " 项键) 已下发");
+            r.notes.add(L.f("✓ [Configuration layer] Full CarrierConfig override (%1$d keys) sent",
+                    "✓ [طبقة الإعدادات] أُرسل تجاوز CarrierConfig الكامل (%1$d مفتاحاً)", pb.size()));
             LogStore.ok("Layer2(CarrierConfig) OK keys=" + pb.size() + " persistentAllowed=" + allowPersistent);
         } else {
             r.coreErr = l2Err;
-            r.notes.add("✗ [配置层] CarrierConfig 覆写失败: " + l2Err);
+            r.notes.add(L.f("✗ [Configuration layer] CarrierConfig override failed: %1$s",
+                    "✗ [طبقة الإعدادات] فشل تجاوز CarrierConfig: %1$s", l2Err));
             LogStore.err("Layer2(CarrierConfig) failed: " + l2Err, null);
         }
 
-        // Layer 3: UiccPort 运营商显示品牌覆写（消除国内基站“中国联通”等残留）
+        // Layer 3: UiccPort carrier display-brand override (removes home-network
+        // brand residue broadcast by local base stations)
         if (!carrier.isEmpty()) {
             r.totalLayers++;
             String l3Err = invokeOperatorBrandOverride(subId, carrier);
             if (l3Err == null) {
                 r.okLayers++;
-                r.notes.add("✓ [品牌层] 运营商网络显示名已覆写为 " + carrier);
+                r.notes.add(L.f("✓ [Brand layer] Carrier network display name overridden to %1$s",
+                        "✓ [طبقة العلامة] تم تجاوز اسم عرض شبكة المشغّل إلى %1$s", carrier));
                 LogStore.ok("Layer3(BrandOverride) -> " + carrier);
             } else {
                 r.brandOverrideErr = l3Err;
-                r.notes.add("· [品牌层] 未生效（系统不支持或跳过）: " + l3Err);
+                r.notes.add(L.f("· [Brand layer] Not applied (unsupported by the system or skipped): %1$s",
+                        "· [طبقة العلامة] لم يُطبّق (غير مدعوم من النظام أو تم تخطيه): %1$s", l3Err));
                 LogStore.warn("Layer3(BrandOverride): " + l3Err);
             }
         }
 
-        // Layer 4: SubscriptionInfo DisplayName 同步覆写（消除“聯通/移动/电信”中文槽名）
+        // Layer 4: SubscriptionInfo display-name sync override (removes the
+        // original carrier slot name)
         if (!carrier.isEmpty()) {
             r.totalLayers++;
             String l4Err = invokeSetSubDisplayName(subId, carrier);
             if (l4Err == null) {
                 r.okLayers++;
-                r.notes.add("✓ [卡槽层] Subscription 显示名已同步为 " + carrier);
+                r.notes.add(L.f("✓ [Slot layer] Subscription display name synced to %1$s",
+                        "✓ [طبقة الفتحة] تمت مزامنة اسم عرض الاشتراك إلى %1$s", carrier));
                 LogStore.ok("Layer4(SubDisplayName) -> " + carrier);
             } else {
-                r.notes.add("· [卡槽层] 显示名同步跳过: " + l4Err);
+                r.notes.add(L.f("· [Slot layer] Display-name sync skipped: %1$s",
+                        "· [طبقة الفتحة] تم تخطي مزامنة اسم العرض: %1$s", l4Err));
                 LogStore.warn("Layer4(SubDisplayName): " + l4Err);
             }
         }
@@ -304,11 +330,14 @@ public final class PrivRunner {
         if (r.coreOk && iso.length() == 2 && !iso.equalsIgnoreCase(r.after.simCountryIso)) {
             String simSt = SimInspector.getSimStateLabel(context, slotIndex);
             if (!"READY".equalsIgnoreCase(simSt) && !"LOADED".equalsIgnoreCase(simSt)) {
-                r.notes.add("! [状态提示] SIM 当前状态为 " + simSt + "（尚未加载完成），等待卡就绪或开关飞行模式后将自动补齐");
+                r.notes.add(L.f("! [Status] SIM state is %1$s (not fully loaded yet); it will complete automatically once the SIM is ready or after toggling airplane mode",
+                        "! [الحالة] حالة الشريحة هي %1$s (لم تُحمّل بالكامل بعد)؛ ستكتمل تلقائياً عند جاهزية الشريحة أو بعد تبديل وضع الطيران", simSt));
             } else if (!iso.equalsIgnoreCase(r.after.overrideIso)) {
-                r.notes.add("! [系统拦截] 系统未回读到目标国家码（澎湃OS 3 / 部分 Android 16+ ROM 可能拦截 Shell 层覆写，请确认开启「USB 调试(安全设置)」或改用「原生 Root」模式）");
+                r.notes.add(L.t("! [System block] The system did not read back the target country code (HyperOS 3 / some Android 16+ ROMs may block shell-layer overrides; make sure USB debugging (Security settings) is on, or switch to Native Root mode)",
+                        "! [حظر النظام] لم يقرأ النظام رمز الدولة المستهدف (قد يحظر HyperOS 3 / بعض أنظمة Android 16+ تجاوزات طبقة Shell؛ تأكد من تفعيل تصحيح USB (إعدادات الأمان) أو بدّل إلى وضع Root الأصلي)"));
             } else {
-                r.notes.add("· [生效提示] CarrierConfig 已写入 (" + r.after.overrideIso + ")，如未即时刷新可开关飞行模式 3 秒");
+                r.notes.add(L.f("· [Applied] CarrierConfig written (%1$s); if it does not refresh immediately, toggle airplane mode for 3 seconds",
+                        "· [تم التطبيق] كُتب CarrierConfig ‏(%1$s)؛ إذا لم يتحدّث فوراً، فعّل وضع الطيران 3 ثوانٍ ثم عطّله", r.after.overrideIso));
             }
         }
         LogStore.audit("AFTER  " + r.after.toAuditLine());
@@ -334,9 +363,10 @@ public final class PrivRunner {
                 lastIso, lastCarrier, lastMccMnc,
                 subInfo, realImsi, before
         );
-        LogStore.info("解析原始还原目标 sub=" + subId + " phoneId=" + phoneId + " -> " + target.sourceHint
-                + " name=" + fmtVal(target.restoreName) + " pnn=" + fmtVal(target.restorePnnName)
-                + " disp=" + fmtVal(target.restoreDisplayName));
+        LogStore.info(L.f("Resolved original restore target sub=%1$d phoneId=%2$d -> %3$s name=%4$s pnn=%5$s disp=%6$s",
+                "تم تحديد هدف الاستعادة الأصلي sub=%1$d phoneId=%2$d -> %3$s name=%4$s pnn=%5$s disp=%6$s",
+                subId, phoneId, target.sourceHint, fmtVal(target.restoreName),
+                fmtVal(target.restorePnnName), fmtVal(target.restoreDisplayName)));
 
         List<String> stepNotes = new ArrayList<>();
         int okLayers = 0;
@@ -345,7 +375,8 @@ public final class PrivRunner {
         String coreErr = null;
         boolean neutralizedLegacyPersistent = false;
 
-        // 1. 先在当前（伪装态）CarrierId 下预清一次 CarrierConfig，避免持久化 XML 按伪装 CID 命名而残留
+        // 1. Pre-clear CarrierConfig once under the current (applied) CarrierId, so
+        // no persistent XML named after the applied CID is left behind
         boolean allowPersistentClear = Build.VERSION.SDK_INT < 35 || !isXiaomiHyperOrMiui();
         String preClearErr = invokeCarrierConfigOverride(context, subId, null, allowPersistentClear, null);
         if (preClearErr == null) {
@@ -354,19 +385,23 @@ public final class PrivRunner {
             LogStore.warn("Phase1(Pre-clear CarrierConfig): " + preClearErr);
         }
 
-        // 2. 清除 OperatorBrandOverride（优先清掉 com.android.phone 持久化品牌键）
+        // 2. Clear OperatorBrandOverride (clearing the com.android.phone persistent
+        // brand key first)
         totalLayers++;
         String brandErr = invokeOperatorBrandOverride(subId, null);
         if (brandErr == null) {
             okLayers++;
-            stepNotes.add("✓ [品牌层] 运营商显示品牌覆盖已清除");
+            stepNotes.add(L.t("✓ [Brand layer] Carrier display-brand override cleared",
+                    "✓ [طبقة العلامة] تمت إزالة تجاوز علامة عرض المشغّل"));
             LogStore.ok("Layer3(Reset BrandOverride) OK");
         } else {
-            stepNotes.add("· [品牌层] 品牌覆盖清除跳过: " + brandErr);
+            stepNotes.add(L.f("· [Brand layer] Brand-override clear skipped: %1$s",
+                    "· [طبقة العلامة] تم تخطي إزالة تجاوز العلامة: %1$s", brandErr));
             LogStore.warn("Layer3(Reset BrandOverride): " + brandErr);
         }
 
-        // 3. 恢复 Layer 1: SIM 底层编码 MCC/MNC & 原始 PNN/SPN，并轮询等待 CarrierResolver 切回真实 CarrierId
+        // 3. Restore Layer 1: SIM MCC/MNC & original PNN/SPN, polling until
+        // CarrierResolver switches back to the real CarrierId
         if (SimOriginResolver.isValidPlmn(target.restoreOp)) {
             totalLayers++;
             String spnArg = target.restoreName.isEmpty() ? null : target.restoreName;
@@ -374,8 +409,9 @@ public final class PrivRunner {
             String r1 = invokeCarrierTestOverride(subId, target.restoreOp, pnnArg, spnArg);
             if (r1 == null) {
                 okLayers++;
-                stepNotes.add("✓ [深度层] SIM 底层编码 (MCC/MNC) 与原始名称已恢复: " + target.restoreOp
-                        + (spnArg != null ? (" · " + spnArg) : ""));
+                stepNotes.add(L.f("✓ [Deep layer] SIM code (MCC/MNC) and original name restored: %1$s%2$s",
+                        "✓ [الطبقة العميقة] تمت استعادة رمز الشريحة (MCC/MNC) والاسم الأصلي: %1$s%2$s",
+                        target.restoreOp, spnArg != null ? (" · " + spnArg) : ""));
                 LogStore.ok("Layer1(Reset CarrierTestOverride) -> " + target.restoreOp
                         + " pnn=" + fmtVal(pnnArg) + " spn=" + fmtVal(spnArg));
                 for (int i = 0; i < 10; i++) {
@@ -387,13 +423,17 @@ public final class PrivRunner {
                 }
                 sleepQuiet(150);
             } else {
-                stepNotes.add("! [深度层] SIM 底层编码恢复受限: " + r1);
+                stepNotes.add(L.f("! [Deep layer] SIM code restore limited: %1$s",
+                        "! [الطبقة العميقة] استعادة رمز الشريحة محدودة: %1$s", r1));
                 LogStore.warn("Layer1(Reset CarrierTestOverride) skipped: " + r1);
             }
         }
 
-        // 4. 双步原值回写：先发短时非持久化脉冲让 UiccProfile 回写 gsm.sim.operator.iso-country / alpha，
-        //    再清空 CarrierConfig(null)，彻底解决 AOSP 10–17（含 HyperOS Android 15/16/17）清空不还原国家码的缺陷
+        // 4. Two-step original-value write-back: first send a short non-persistent
+        // pulse so UiccProfile writes back gsm.sim.operator.iso-country / alpha,
+        // then clear CarrierConfig (null). This fully fixes the AOSP 10-17 (incl.
+        // HyperOS Android 15/16/17) defect where clearing does not restore the
+        // country code
         PersistableBundle pulse = SimOriginResolver.buildRestorePulseConfig(target.restoreIso, target.restoreName);
         boolean pulseSent = false;
         if (!pulse.isEmpty()) {
@@ -419,18 +459,23 @@ public final class PrivRunner {
             }
         }
 
-        // 5. 最终彻底清空 CarrierConfig + 同步排空异步 mHandler + 重载后核验与两阶段对冲
+        // 5. Finally clear CarrierConfig completely + drain the async mHandler
+        // synchronously + verify after reload, with two-stage neutralization
         totalLayers++;
         String ccErr = invokeCarrierConfigOverride(context, subId, null, allowPersistentClear, null);
         if (ccErr == null) {
             coreCarrierConfigOk = true;
             okLayers++;
 
-            // 5A. 同步等待 CarrierConfigLoader.mHandler 排空 Step 4 脉冲，杜绝读到旧脉冲导致漏检滞留的持久化覆写
+            // 5A. Synchronously wait for CarrierConfigLoader.mHandler to drain the
+            // Step 4 pulse, so a stale pulse read cannot hide a lingering persistent
+            // override
             SimAuditInfo mid = waitForOverrideClearDrainDelegated(
                     context, slotIndex, subId, pulseSent, target.restoreIso, target.restoreName);
 
-            // 5B. 非小米机型在终态核验之前执行 LOADED 刷新，严禁在核验之后盲目重载拉回旧持久化配置
+            // 5B. On non-Xiaomi devices, run the LOADED refresh before the final
+            // verification; never reload blindly after verification, which could pull
+            // back the old persistent configuration
             boolean preStuck = isAuditStuckOnReset(mid, target, before.overrideCarrier, lastCarrier, before.simOperatorName);
             if (!isXiaomiHyperOrMiui() && !preStuck) {
                 invokeUpdateConfigForPhoneId(phoneId, "LOADED");
@@ -438,7 +483,8 @@ public final class PrivRunner {
                 mid = SimInspector.inspectSim(context, slotIndex, subId);
             }
 
-            // 5C. 终态核验：检查是否仍残留受策略保护无法删除的 mPersistentOverrideConfigs（含 ISO/运营商名/PNN/PLMN）
+            // 5C. Final verification: check for policy-protected mPersistentOverrideConfigs
+            // that cannot be deleted (ISO / carrier name / PNN / PLMN)
             boolean legacyPersistentStuck = isAuditStuckOnReset(
                     mid, target, before.overrideCarrier, lastCarrier, before.simOperatorName);
             if (legacyPersistentStuck) {
@@ -448,26 +494,34 @@ public final class PrivRunner {
                     neutralizedLegacyPersistent = true;
                 }
             } else {
-                stepNotes.add("✓ [配置层] CarrierConfig 覆盖已彻底清空" + (pulseSent ? "（含国家码实时回写）" : ""));
+                stepNotes.add(L.t("✓ [Configuration layer] CarrierConfig override fully cleared",
+                        "✓ [طبقة الإعدادات] تم مسح تجاوز CarrierConfig بالكامل")
+                        + (pulseSent ? L.t(" (including live country-code write-back)",
+                        " (بما في ذلك إعادة كتابة رمز الدولة مباشرة)") : ""));
                 LogStore.ok("Layer2(Reset CarrierConfig) OK");
             }
         } else {
             coreErr = ccErr;
-            stepNotes.add("✗ [配置层] CarrierConfig 清空失败: " + ccErr);
+            stepNotes.add(L.f("✗ [Configuration layer] CarrierConfig clear failed: %1$s",
+                    "✗ [طبقة الإعدادات] فشل مسح CarrierConfig: %1$s", ccErr));
             LogStore.err("Layer2(Reset CarrierConfig) failed: " + ccErr, null);
         }
 
-        // 6. 恢复 Layer 4: Subscription DisplayName（无备份时传空串 "" 触发系统自动回退为真实运营商名）
+        // 6. Restore Layer 4: Subscription display name (with no backup, passing
+        // an empty string makes the system fall back to the real carrier name)
         totalLayers++;
         String dispErr = invokeSetSubDisplayName(subId, target.restoreDisplayName);
         if (dispErr == null) {
             okLayers++;
             stepNotes.add(target.restoreDisplayName.isEmpty()
-                    ? "✓ [卡槽层] SIM 卡显示名已重置为系统默认"
-                    : ("✓ [卡槽层] SIM 卡显示名已恢复: " + target.restoreDisplayName));
+                    ? L.t("✓ [Slot layer] SIM display name reset to the system default",
+                    "✓ [طبقة الفتحة] أُعيد اسم عرض الشريحة إلى افتراضي النظام")
+                    : L.f("✓ [Slot layer] SIM display name restored: %1$s",
+                    "✓ [طبقة الفتحة] تمت استعادة اسم عرض الشريحة: %1$s", target.restoreDisplayName));
             LogStore.ok("Layer4(Reset DisplayName) -> " + fmtVal(target.restoreDisplayName));
         } else {
-            stepNotes.add("· [卡槽层] SIM 卡显示名恢复跳过: " + dispErr);
+            stepNotes.add(L.f("· [Slot layer] SIM display-name restore skipped: %1$s",
+                    "· [طبقة الفتحة] تم تخطي استعادة اسم عرض الشريحة: %1$s", dispErr));
             LogStore.warn("Layer4(Reset DisplayName): " + dispErr);
         }
 
@@ -484,15 +538,20 @@ public final class PrivRunner {
                 || target.restoreOp.equals(after.simOperator);
 
         if (isoVerified && !target.restoreIso.isEmpty()) {
-            stepNotes.add("✓ [国家码校验] SIM 国家码已确认恢复为 " + after.simCountryIso.toUpperCase(Locale.ROOT));
+            stepNotes.add(L.f("✓ [Country code check] SIM country code confirmed restored to %1$s",
+                    "✓ [التحقق من رمز الدولة] تم التأكد من استعادة رمز دولة الشريحة إلى %1$s",
+                    after.simCountryIso.toUpperCase(Locale.ROOT)));
         } else if (!isoVerified) {
-            stepNotes.add("! [国家码校验] 当前国家码仍为 " + fmtVal(after.simCountryIso)
-                    + "（期望 " + target.restoreIso.toUpperCase(Locale.ROOT)
-                    + "），请开关飞行模式 3 秒或重启手机以强制刷新基带缓存");
+            stepNotes.add(L.f("! [Country code check] Current country code is still %1$s (expected %2$s). "
+                    + "Toggle airplane mode for 3 seconds or restart the phone to force a baseband cache refresh",
+                    "! [التحقق من رمز الدولة] رمز الدولة الحالي ما يزال %1$s (المتوقع %2$s). "
+                    + "فعّل وضع الطيران 3 ثوانٍ ثم عطّله أو أعد تشغيل الهاتف لفرض تحديث ذاكرة النطاق الأساسي",
+                    fmtVal(after.simCountryIso), target.restoreIso.toUpperCase(Locale.ROOT)));
         }
         if (!opVerified) {
-            stepNotes.add("! [编码校验] 当前 SIM 编码仍为 " + fmtVal(after.simOperator)
-                    + "（期望 " + target.restoreOp + "）");
+            stepNotes.add(L.f("! [Code check] Current SIM code is still %1$s (expected %2$s)",
+                    "! [التحقق من الرمز] رمز الشريحة الحالي ما يزال %1$s (المتوقع %2$s)",
+                    fmtVal(after.simOperator), target.restoreOp));
         }
 
         if (coreCarrierConfigOk && isoVerified && opVerified && !after.hasOverride()) {
@@ -513,13 +572,16 @@ public final class PrivRunner {
 
         String summaryMsg;
         if (!overallOk) {
-            summaryMsg = coreErr != null ? coreErr : "未知错误";
+            summaryMsg = coreErr != null ? coreErr : L.t("Unknown error", "خطأ غير معروف");
         } else if (!isoVerified) {
-            summaryMsg = "覆写已清，但国家码仍为 " + fmtVal(after.simCountryIso).toUpperCase(Locale.ROOT) + "（建议开关飞行模式 3 秒）";
+            summaryMsg = L.f("Override cleared, but the country code is still %1$s (toggle airplane mode for 3 seconds)",
+                    "تم مسح التجاوز، لكن رمز الدولة ما يزال %1$s (فعّل وضع الطيران 3 ثوانٍ ثم عطّله)",
+                    fmtVal(after.simCountryIso).toUpperCase(Locale.ROOT));
         } else {
-            summaryMsg = "国家码已恢复 " + fmtVal(after.simCountryIso).toUpperCase(Locale.ROOT)
-                    + " · 完成 " + okLayers + "/" + totalLayers + " 层"
-                    + (neutralizedLegacyPersistent ? "（已对冲系统残留）" : "");
+            summaryMsg = L.f("Country code restored to %1$s · completed %2$d/%3$d layers%4$s",
+                    "تمت استعادة رمز الدولة إلى %1$s · اكتملت %2$d/%3$d طبقة%4$s",
+                    fmtVal(after.simCountryIso).toUpperCase(Locale.ROOT), okLayers, totalLayers,
+                    neutralizedLegacyPersistent ? L.t(" (system residue neutralized)", " (تم تحييد بقايا النظام)") : "");
         }
 
         out.putBoolean("ok", overallOk);
@@ -532,13 +594,16 @@ public final class PrivRunner {
         out.putString("detail", buildSingleReport(subId, stepNotes, before, after));
 
         if (overallOk && isoVerified && opVerified && !ovStillForeign) {
-            LogStore.ok("==== SIM Air 还原成功 (" + okLayers + "/" + totalLayers + " 层, iso="
-                    + after.simCountryIso + ", " + elapsed + "ms) ====");
+            LogStore.ok(L.f("==== SIM Air restore succeeded (%1$d/%2$d layers, iso=%3$s, %4$dms) ====",
+                    "==== SIM Air نجحت الاستعادة (%1$d/%2$d طبقة، iso=%3$s، %4$dms) ====",
+                    okLayers, totalLayers, after.simCountryIso, elapsed));
         } else if (overallOk) {
-            LogStore.warn("==== SIM Air 还原部分生效 (iso=" + after.simCountryIso
-                    + " != " + target.restoreIso + ", ovIso=" + after.overrideIso + ", " + elapsed + "ms) ====");
+            LogStore.warn(L.f("==== SIM Air restore partially applied (iso=%1$s != %2$s, ovIso=%3$s, %4$dms) ====",
+                    "==== SIM Air طُبّقت الاستعادة جزئياً (iso=%1$s != %2$s، ovIso=%3$s، %4$dms) ====",
+                    after.simCountryIso, target.restoreIso, after.overrideIso, elapsed));
         } else {
-            LogStore.err("==== SIM Air 还原失败 (" + elapsed + "ms): " + coreErr + " ====", null);
+            LogStore.err(L.f("==== SIM Air restore failed (%1$dms): %2$s ====",
+                    "==== SIM Air فشلت الاستعادة (%1$dms): %2$s ====", elapsed, coreErr), null);
         }
         return out;
     }
@@ -552,22 +617,29 @@ public final class PrivRunner {
         for (String note : stepNotes) {
             report.append(note).append('\n');
         }
-        report.append("\n── 生效前后对比 (sub=").append(subId).append(") ──\n");
-        report.append("SIM 国家码: ").append(fmtVal(before.simCountryIso)).append(" → ").append(fmtVal(after.simCountryIso)).append('\n');
-        report.append("SIM 编码:   ").append(fmtVal(before.simOperator)).append(" → ").append(fmtVal(after.simOperator)).append('\n');
-        report.append("SIM 名称:   ").append(fmtVal(before.simOperatorName)).append(" → ").append(fmtVal(after.simOperatorName)).append('\n');
+        report.append(L.f("\n-- Before/after comparison (sub=%1$d) --\n",
+                "\n-- مقارنة قبل/بعد (sub=%1$d) --\n", subId));
+        report.append(L.t("SIM country code: ", "رمز دولة الشريحة: ")).append(fmtVal(before.simCountryIso)).append(" → ").append(fmtVal(after.simCountryIso)).append('\n');
+        report.append(L.t("SIM code:         ", "رمز الشريحة:      ")).append(fmtVal(before.simOperator)).append(" → ").append(fmtVal(after.simOperator)).append('\n');
+        report.append(L.t("SIM name:         ", "اسم الشريحة:      ")).append(fmtVal(before.simOperatorName)).append(" → ").append(fmtVal(after.simOperatorName)).append('\n');
         report.append("Carrier ID: ").append(before.simCarrierId).append('(').append(fmtVal(before.simCarrierIdName)).append(") → ")
                 .append(after.simCarrierId).append('(').append(fmtVal(after.simCarrierIdName)).append(")\n");
-        report.append("网络显示名: ").append(fmtVal(before.networkOperatorName)).append(" → ").append(fmtVal(after.networkOperatorName)).append('\n');
-        report.append("卡槽名称:   ").append(fmtVal(before.subDisplayName)).append(" → ").append(fmtVal(after.subDisplayName)).append('\n');
-        report.append("漫游状态:   ").append(before.isNetworkRoaming ? "漫游" : "本地").append(" → ").append(after.isNetworkRoaming ? "漫游" : "本地").append('\n');
-        report.append("SIM 隐蔽度: ").append(before.getSimStealthScore()).append("/6 → ").append(after.getSimStealthScore()).append("/6\n");
+        report.append(L.t("Network display:  ", "اسم عرض الشبكة:   ")).append(fmtVal(before.networkOperatorName)).append(" → ").append(fmtVal(after.networkOperatorName)).append('\n');
+        report.append(L.t("Slot name:        ", "اسم الفتحة:       ")).append(fmtVal(before.subDisplayName)).append(" → ").append(fmtVal(after.subDisplayName)).append('\n');
+        report.append(L.t("Roaming state:    ", "حالة التجوال:     "))
+                .append(before.isNetworkRoaming ? L.t("roaming", "تجوال") : L.t("home", "محلية"))
+                .append(" → ")
+                .append(after.isNetworkRoaming ? L.t("roaming", "تجوال") : L.t("home", "محلية")).append('\n');
+        report.append(L.t("SIM stealth:      ", "إخفاء الشريحة:    ")).append(before.getSimStealthScore()).append("/6 → ").append(after.getSimStealthScore()).append("/6\n");
         if (!after.isNetworkClean()) {
-            report.append("\n提示：当前蜂窝基站广播 netIso=").append(fmtVal(after.networkCountryIso))
+            report.append(L.t("\nNote: the current cell tower broadcasts netIso=",
+                    "\nملاحظة: برج الخلية الحالي يبث netIso=")).append(fmtVal(after.networkCountryIso))
                     .append(" / netOp=").append(fmtVal(after.networkOperator))
                     .append(rootMode
-                            ? "（由物理蜂窝塔实时广播，如需连基站项也清零，开启飞行模式 + Wi-Fi 即可清空）。"
-                            : "（由实时蜂窝塔决定，无 Root 下如需彻底消除，开启飞行模式 + Wi-Fi 即可清空）。");
+                    ? L.t(" (broadcast live by the physical cell tower; to clear the tower item too, enable airplane mode + Wi-Fi).",
+                    " (يبثه برج الخلية الفعلي مباشرة؛ لمسح عنصر البرج أيضاً، فعّل وضع الطيران + Wi-Fi).")
+                    : L.t(" (decided by the live cell tower; without Root, to eliminate it completely, enable airplane mode + Wi-Fi).",
+                    " (يحدده برج الخلية المباشر؛ دون Root، لإزالته بالكامل، فعّل وضع الطيران + Wi-Fi)."));
         }
         return report.toString().trim();
     }
@@ -584,7 +656,8 @@ public final class PrivRunner {
             pb.putString("sim_country_iso_override_string", iso.toLowerCase(Locale.ROOT));
         }
 
-        // 收集当前基站与常见国内 PLMN，确保全部被 CDNR 映射为伪装运营商且标记为非漫游
+        // Collect the current tower and common home PLMNs, ensuring all of them
+        // are mapped by CDNR to the applied carrier and marked non-roaming
         Set<String> plmnSet = new LinkedHashSet<>();
         if (currentNetOp != null && currentNetOp.length() >= 5) {
             plmnSet.add(currentNetOp);
@@ -605,21 +678,29 @@ public final class PrivRunner {
             pb.putBoolean("carrier_name_override_bool", true);
             pb.putString("carrier_name_string", carrier);
             pb.putBoolean("enable_carrier_display_name_resolver_bool", true);
-            // AOSP CarrierConfigEfData 直接将此值作为 CarrierNameDisplayConditionBitmask（1=PLMN, 2=SPN, 3=PLMN|SPN）：
-            // 严禁传 0（传 0 会令 showSpn=false 且 showPlmn=false，导致 ColorOS / 一加等机型状态栏运营商名直接消失！）。
-            // 传 3 在标准 AOSP 下同时显示 PLMN/SPN 且因二者同名自动去重，在魔改 3GPP 转换 ROM 下亦保持 PLMN=true，双路永不消失。
+            // AOSP CarrierConfigEfData uses this value directly as the
+            // CarrierNameDisplayConditionBitmask (1=PLMN, 2=SPN, 3=PLMN|SPN):
+            // never pass 0 (0 makes showSpn=false and showPlmn=false, so the status-bar
+            // carrier name disappears entirely on ColorOS / OnePlus and similar).
+            // Passing 3 shows PLMN/SPN together on standard AOSP (auto-deduped since
+            // both names match) and keeps PLMN=true on modified 3GPP-conversion ROMs,
+            // so the name never disappears on either path.
             pb.putInt("spn_display_condition_override_int", 3);
             pb.putStringArray("pnn_override_string_array", new String[]{pnnLong + "," + pnnShort});
-            // AOSP CarrierDisplayNameResolver 在 efOpl 非空时进入未实现的 TODO 分支从而丢弃 PNN；
-            // 显式写入空数组（非 null）既屏蔽 SIM 原 EF_OPL，又触发 efOpl.isEmpty()==true 直接用 PNN[0] 作为 PLMN 显示名。
+            // AOSP CarrierDisplayNameResolver enters an unimplemented TODO branch when
+            // efOpl is non-empty and drops the PNN; explicitly writing an empty array
+            // (not null) both masks the SIM's original EF_OPL and triggers
+            // efOpl.isEmpty()==true, using PNN[0] directly as the PLMN display name.
             pb.putStringArray("opl_override_opl_string_array", new String[0]);
 
-            // CDMA 归属网显示名同步覆盖（不再强制 wfc_carrier_name_override_by_pnn_bool，避免兼容模式下无 PNN 导致 WFC 显示为空）
+            // CDMA home-network display-name sync override (no longer forces
+            // wfc_carrier_name_override_by_pnn_bool, avoiding an empty WFC display
+            // when there is no PNN in compatibility mode)
             pb.putBoolean("cdma_home_registered_plmn_name_override_bool", true);
             pb.putString("cdma_home_registered_plmn_name_string", carrier);
         }
 
-        // 归属网络与反漫游掩埋（避免漫游标识泄露）
+        // Home-network and anti-roaming masking (avoids leaking a roaming marker)
         pb.putBoolean("force_home_network_bool", true);
         pb.putBoolean("show_roaming_indicator_bool", false);
         pb.putStringArray("spdi_override_string_array", allPlmns);
@@ -647,7 +728,8 @@ public final class PrivRunner {
         String ccmErr = invokeCarrierConfigViaManager(context, subId, pb, allowPersistent, notes);
         if (ccmErr == null) return null;
 
-        // 兜底：若 CarrierConfigManager 封装受厂商限制，直连 ICarrierConfigLoader Binder 再试一次
+        // Fallback: if the CarrierConfigManager wrapper is vendor-restricted, try
+        // the ICarrierConfigLoader binder directly once more
         String directErr = invokeCarrierConfigViaBinder(subId, pb, allowPersistent, notes);
         if (directErr == null) return null;
         return ccmErr + " | binder: " + directErr;
@@ -658,7 +740,8 @@ public final class PrivRunner {
     ) {
         try {
             CarrierConfigManager ccm = (CarrierConfigManager) context.getSystemService(Context.CARRIER_CONFIG_SERVICE);
-            if (ccm == null) return "CarrierConfigManager 不可用";
+            if (ccm == null) return L.t("CarrierConfigManager unavailable",
+                    "CarrierConfigManager غير متاح");
 
             try {
                 Method overrideMethod = CarrierConfigManager.class.getDeclaredMethod(
@@ -668,30 +751,37 @@ public final class PrivRunner {
                 if (allowPersistent) {
                     try {
                         overrideMethod.invoke(ccm, subId, pb, true);
-                        if (pb != null && notes != null) notes.add("· 模式：持久化覆写 (重启保留)");
+                        if (pb != null && notes != null) notes.add(L.t("· Mode: persistent override (kept after reboot)",
+                                "· الوضع: تجاوز محفوظ (يبقى بعد إعادة التشغيل)"));
                         return null;
                     } catch (InvocationTargetException ite) {
                         Throwable cause = ite.getCause() != null ? ite.getCause() : ite;
-                        LogStore.info("persistent=true 被系统策略拒绝，自动切换运行时覆写: " + cause.getMessage());
+                        LogStore.info(L.f("persistent=true rejected by system policy; switching to runtime override automatically: %1$s",
+                                "رفضت سياسة النظام persistent=true؛ يتم التبديل تلقائياً إلى تجاوز وقت التشغيل: %1$s",
+                                cause.getMessage()));
                     }
                 }
                 try {
                     overrideMethod.invoke(ccm, subId, pb, false);
                     if (pb != null && notes != null) {
-                        notes.add("· 模式：运行时覆写（Android " + Build.VERSION.RELEASE + " 系统策略限制，已由重启自动恢复引擎接管）");
+                        notes.add(L.f("· Mode: runtime override (Android %1$s system policy limit; the reboot auto-restore engine has taken over)",
+                                "· الوضع: تجاوز وقت التشغيل (حد سياسة نظام Android %1$s؛ تولّى محرك الاستعادة التلقائية عند إعادة التشغيل الأمر)",
+                                Build.VERSION.RELEASE));
                     }
                     return null;
                 } catch (InvocationTargetException ite2) {
                     return simplifyErr(ite2.getCause() != null ? ite2.getCause() : ite2);
                 }
             } catch (NoSuchMethodException ignored) {
-                // 向下兼容 Android 8 - 9 的 2 参数 overrideConfig(int, PersistableBundle)
+                // Backward compatible with the Android 8-9 two-argument
+                // overrideConfig(int, PersistableBundle)
                 Method m2 = CarrierConfigManager.class.getDeclaredMethod(
                         "overrideConfig", int.class, PersistableBundle.class);
                 m2.setAccessible(true);
                 try {
                     m2.invoke(ccm, subId, pb);
-                    if (pb != null && notes != null) notes.add("· 模式：兼容覆写 (API " + Build.VERSION.SDK_INT + ")");
+                    if (pb != null && notes != null) notes.add(L.f("· Mode: compatibility override (API %1$d)",
+                            "· الوضع: تجاوز التوافق (API %1$d)", Build.VERSION.SDK_INT));
                     return null;
                 } catch (InvocationTargetException ite) {
                     return simplifyErr(ite.getCause() != null ? ite.getCause() : ite);
@@ -707,24 +797,28 @@ public final class PrivRunner {
     ) {
         try {
             IBinder raw = SimInspector.getCarrierConfigBinder();
-            if (raw == null) return "carrier_config 服务不可用";
+            if (raw == null) return L.t("carrier_config service unavailable",
+                    "خدمة carrier_config غير متاحة");
             Class<?> stub = Class.forName("com.android.internal.telephony.ICarrierConfigLoader$Stub");
             Object loader = stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
-            if (loader == null) return "ICarrierConfigLoader 接口为空";
+            if (loader == null) return L.t("ICarrierConfigLoader interface is empty",
+                    "واجهة ICarrierConfigLoader فارغة");
 
             try {
                 Method m3 = loader.getClass().getMethod("overrideConfig", int.class, PersistableBundle.class, boolean.class);
                 if (allowPersistent) {
                     try {
                         m3.invoke(loader, subId, pb, true);
-                        if (pb != null && notes != null) notes.add("· 模式：直连持久化覆写 (重启保留)");
+                        if (pb != null && notes != null) notes.add(L.t("· Mode: direct persistent override (kept after reboot)",
+                                "· الوضع: تجاوز محفوظ مباشر (يبقى بعد إعادة التشغيل)"));
                         return null;
                     } catch (InvocationTargetException ignored) {}
                 }
                 try {
                     m3.invoke(loader, subId, pb, false);
                     if (pb != null && notes != null) {
-                        notes.add("· 模式：直连运行时覆写（Android " + Build.VERSION.RELEASE + "）");
+                        notes.add(L.f("· Mode: direct runtime override (Android %1$s)",
+                                "· الوضع: تجاوز وقت تشغيل مباشر (Android %1$s)", Build.VERSION.RELEASE));
                     }
                     return null;
                 } catch (InvocationTargetException ite2) {
@@ -734,7 +828,8 @@ public final class PrivRunner {
                 Method m2 = loader.getClass().getMethod("overrideConfig", int.class, PersistableBundle.class);
                 try {
                     m2.invoke(loader, subId, pb);
-                    if (pb != null && notes != null) notes.add("· 模式：直连兼容覆写 (API " + Build.VERSION.SDK_INT + ")");
+                    if (pb != null && notes != null) notes.add(L.f("· Mode: direct compatibility override (API %1$d)",
+                            "· الوضع: تجاوز توافق مباشر (API %1$d)", Build.VERSION.SDK_INT));
                     return null;
                 } catch (InvocationTargetException ite) {
                     return simplifyErr(ite.getCause() != null ? ite.getCause() : ite);
@@ -808,7 +903,8 @@ public final class PrivRunner {
         PersistableBundle stage1 = SimOriginResolver.buildNeutralizeWritebackConfig(restoreIso, restoreName);
         String s1Err = invokeCarrierConfigOverride(context, subId, stage1, false, null);
         if (s1Err != null) {
-            stepNotes.add("! [配置层] 存在滞留持久化覆写无法清除: " + s1Err);
+            stepNotes.add(L.f("! [Configuration layer] A lingering persistent override cannot be cleared: %1$s",
+                    "! [طبقة الإعدادات] يوجد تجاوز محفوظ عالق لا يمكن مسحه: %1$s", s1Err));
             LogStore.warn("Phase3B: neutralize stage1 failed: " + s1Err);
             return false;
         }
@@ -842,14 +938,16 @@ public final class PrivRunner {
                     || (!post.overrideCarrier.isEmpty() && !post.overrideCarrier.equalsIgnoreCase(restoreName))
                     || post.overridePlmn || post.hasOplPnn;
             if (!isoReverted && !nameReverted && !cfgReverted) {
-                stepNotes.add("✓ [配置层] 检测到系统滞留持久化覆写，已通过两阶段运行时对冲彻底还原（覆写标记已清零）");
+                stepNotes.add(L.t("✓ [Configuration layer] Lingering system persistent override detected; fully restored via two-stage runtime neutralization (override markers cleared)",
+                        "✓ [طبقة الإعدادات] تم اكتشاف تجاوز محفوظ عالق في النظام؛ تمت الاستعادة بالكامل عبر تحييد وقت التشغيل على مرحلتين (تم مسح علامات التجاوز)"));
                 LogStore.warn("Phase3B: legacy persistent override neutralized cleanly (2-stage)");
                 return true;
             }
             invokeCarrierConfigOverride(context, subId, stage1, false, null);
             sleepQuiet(220);
         }
-        stepNotes.add("✓ [配置层] 检测到系统滞留持久化覆写，已通过原值运行时对冲锁定还原");
+        stepNotes.add(L.t("✓ [Configuration layer] Lingering system persistent override detected; restore locked via original-value runtime neutralization",
+                "✓ [طبقة الإعدادات] تم اكتشاف تجاوز محفوظ عالق في النظام؛ تم قفل الاستعادة عبر تحييد وقت التشغيل بالقيم الأصلية"));
         LogStore.warn("Phase3B: legacy persistent override locked via explicit runtime neutralize");
         return true;
     }
@@ -908,7 +1006,8 @@ public final class PrivRunner {
     }
 
     private static String queryRealImsiDelegated(Context context, int subId) {
-        // 1. 优先通过当前已委派 Shell 权限的 TelephonyManager 直读物理 IMSI（无包名错配风险）
+        // 1. Prefer reading the physical IMSI directly via TelephonyManager under
+        // the currently delegated shell permission (no package-name mismatch risk)
         try {
             TelephonyManager baseTm = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
             if (baseTm != null) {
@@ -920,7 +1019,8 @@ public final class PrivRunner {
                 }
             }
         } catch (Throwable ignored) {}
-        // 2. 兜底直连 IPhoneSubInfo Binder（先本包名委派上下文，再 ShizukuBinderWrapper）
+        // 2. Fallback: direct IPhoneSubInfo binder (own package in the delegated
+        // context first, then ShizukuBinderWrapper)
         try {
             IBinder raw = SimInspector.getSystemServiceBinder("iphonesubinfo");
             if (raw != null) {
@@ -940,17 +1040,18 @@ public final class PrivRunner {
     private static String invokeCarrierTestOverride(int subId, String mccMnc, String pnn, String spn) {
         try {
             IBinder raw = SimInspector.getSystemServiceBinder("phone");
-            if (raw == null) return "phone 服务未找到";
+            if (raw == null) return L.t("phone service not found", "لم يتم العثور على خدمة phone");
             Class<?> stub = Class.forName("com.android.internal.telephony.ITelephony$Stub");
             Object phone = stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
-            if (phone == null) return "ITelephony 接口为空";
+            if (phone == null) return L.t("ITelephony interface is empty", "واجهة ITelephony فارغة");
             try {
                 Method m = phone.getClass().getMethod(
                         "setCarrierTestOverride",
                         int.class,
                         String.class, String.class, String.class, String.class,
                         String.class, String.class, String.class, String.class, String.class);
-                // 仅覆写 mccmnc / pnn / spn，绝不覆盖 imsi / iccid / gid / privilege / apn，确保通话短信稳定
+                // Override only mccmnc / pnn / spn; never overwrite imsi / iccid / gid /
+                // privilege / apn, keeping calls and SMS stable
                 m.invoke(phone, subId, mccMnc, null, null, null, null, pnn, spn, null, null);
                 return null;
             } catch (NoSuchMethodException ignored10) {}
@@ -982,14 +1083,15 @@ public final class PrivRunner {
     private static String invokeOperatorBrandOverride(int subId, String brand) {
         try {
             IBinder raw = SimInspector.getSystemServiceBinder("phone");
-            if (raw == null) return "phone 服务未找到";
+            if (raw == null) return L.t("phone service not found", "لم يتم العثور على خدمة phone");
             Class<?> stub = Class.forName("com.android.internal.telephony.ITelephony$Stub");
             Object phone = stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
-            if (phone == null) return "ITelephony 接口为空";
+            if (phone == null) return L.t("ITelephony interface is empty", "واجهة ITelephony فارغة");
             Method m = phone.getClass().getMethod("setOperatorBrandOverride", int.class, String.class);
             Object ret = m.invoke(phone, subId, brand);
             if (ret instanceof Boolean && !((Boolean) ret)) {
-                return "返回 false（设备未支持该卡槽品牌覆写）";
+                return L.t("Returned false (the device does not support brand override for this slot)",
+                        "أعاد false (الجهاز لا يدعم تجاوز العلامة لهذه الفتحة)");
             }
             return null;
         } catch (InvocationTargetException ite) {
@@ -1002,10 +1104,10 @@ public final class PrivRunner {
     private static String invokeSetSubDisplayName(int subId, String displayName) {
         try {
             IBinder raw = SimInspector.getSystemServiceBinder("isub");
-            if (raw == null) return "isub 服务未找到";
+            if (raw == null) return L.t("isub service not found", "لم يتم العثور على خدمة isub");
             Class<?> stub = Class.forName("com.android.internal.telephony.ISub$Stub");
             Object isub = stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
-            if (isub == null) return "ISub 接口为空";
+            if (isub == null) return L.t("ISub interface is empty", "واجهة ISub فارغة");
             // NAME_SOURCE_USER_INPUT = 2
             try {
                 Method m = isub.getClass().getMethod("setDisplayNameUsingSrc", String.class, int.class, int.class);
@@ -1027,7 +1129,8 @@ public final class PrivRunner {
             Context context, int slotIndex, int subId,
             int action, String targetIso, String targetMccMnc, boolean deepMode
     ) {
-        // 轮询阶段仅做零额外 IPC 的基础字段探测，避免高频冲击系统 Binder；结束后仅做 1 次完整审计回读
+        // During polling, probe only basic fields with zero extra IPC to avoid
+        // hammering system binders; do one full audit read-back at the end
         int maxAttempts = (action == ACTION_RESET) ? 12 : 8;
         for (int i = 0; i < maxAttempts; i++) {
             sleepQuiet(150);
@@ -1118,7 +1221,7 @@ public final class PrivRunner {
     }
 
     private static String simplifyErr(Throwable t) {
-        if (t == null) return "未知错误";
+        if (t == null) return L.t("Unknown error", "خطأ غير معروف");
         String m = t.getMessage();
         return (m != null && !m.isEmpty()) ? (t.getClass().getSimpleName() + ": " + m) : t.getClass().getSimpleName();
     }

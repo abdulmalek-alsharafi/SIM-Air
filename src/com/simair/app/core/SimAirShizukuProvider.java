@@ -2,13 +2,17 @@ package com.simair.app.core;
 
 import android.content.Context;
 import android.os.Bundle;
+import com.simair.app.i18n.L;
 import com.simair.app.priv.PrivClient;
 import rikka.shizuku.ShizukuProvider;
 
 /**
- * 增强型 ShizukuProvider：
- * 当 Shizuku 服务启动（开机无线调试自启 / Root 自启 / 用户手动点启动）向本应用推送 Binder 时，
- * 即使 SIM Air 未打开，也在后台线程立即触发一次幂等检查并无感恢复被重启清空的 SIM 掩埋配置。
+ * Enhanced ShizukuProvider:
+ * when the Shizuku service starts (wireless-debugging auto-start at boot,
+ * root auto-start, or the user tapping start) and pushes its Binder to this
+ * app, it immediately triggers an idempotent check on a background thread --
+ * even if SIM Air was never opened -- and seamlessly restores the SIM masking
+ * configuration that a restart cleared.
  */
 public class SimAirShizukuProvider extends ShizukuProvider {
 
@@ -17,6 +21,7 @@ public class SimAirShizukuProvider extends ShizukuProvider {
         PrivClient.ensureHiddenApiBypass();
         Context ctx = getContext();
         if (ctx != null) {
+            L.init(ctx);
             LogStore.init(ctx);
         }
         return super.onCreate();
@@ -29,7 +34,9 @@ public class SimAirShizukuProvider extends ShizukuProvider {
         if (result != null && METHOD_SEND_BINDER.equals(method)) {
             Context ctx = getContext();
             if (ctx != null) {
-                LogStore.info("SimAirShizukuProvider 收到 Shizuku Binder，触发重启恢复检查");
+                L.init(ctx);
+                LogStore.info(L.t("SimAirShizukuProvider received the Shizuku Binder; triggering a post-restart restore check",
+                        "استلم موفّر Shizuku رابط Binder؛ جارٍ بدء فحص الاستعادة بعد إعادة التشغيل"));
                 AutoRestoreManager.triggerAsync(ctx, "shizuku_binder", false, false);
             }
         }

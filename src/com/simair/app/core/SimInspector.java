@@ -9,6 +9,7 @@ import android.telephony.CarrierConfigManager;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
+import com.simair.app.i18n.L;
 import com.simair.app.model.SimAuditInfo;
 import com.simair.app.priv.PrivMode;
 import com.simair.app.priv.RootShell;
@@ -25,7 +26,8 @@ import rikka.shizuku.Shizuku;
 import rikka.shizuku.ShizukuBinderWrapper;
 
 /**
- * 全维度 SIM 卡与网络信号实时审计器（自动兼容 Android 8 - 17，支持 Shizuku 与原生 Root 双通道审计）。
+ * Full-dimension live auditor of SIM and network signals (Android 8-17,
+ * via both the Shizuku and native Root channels).
  */
 public final class SimInspector {
 
@@ -86,7 +88,8 @@ public final class SimInspector {
         }
         if (activePairs.isEmpty()) return result;
 
-        // 若当前走原生 Root 通道（或 Shizuku 未就绪但 Root 可用），一次性批量查询所有卡槽，避免多次 fork su
+        // On the native Root channel (or Shizuku not ready but Root available), query all
+        // slots in one batch instead of forking su repeatedly
         Map<Integer, PrivExtraAudit> rootBatchExtras = null;
         boolean triedRootBatch = false;
         if (shouldUseRootForInspect(context)) {
@@ -127,7 +130,7 @@ public final class SimInspector {
         return inspectSimInternal(context, slotIndex, subId, null, true, true);
     }
 
-    /** 仅读取标准 TelephonyManager 字段（不触发 su/Shizuku IPC），供高频轮询使用 */
+    /** Standard TelephonyManager fields only (no su/Shizuku IPC); for frequent polling. */
     public static SimAuditInfo inspectSimBasic(Context context, int slotIndex, int subId) {
         return inspectSimInternal(context, slotIndex, subId, new PrivExtraAudit(), false, false);
     }
@@ -177,7 +180,7 @@ public final class SimInspector {
             }
         }
 
-        // HyperOS 3 / MIUI 隐私保护或空白通行证拦截 TelephonyManager 时，直读底层 SystemProperties 兜底
+        // When HyperOS 3 / MIUI privacy protection blocks TelephonyManager, fall back to SystemProperties
         int phoneId = resolvePhoneId(subId, slotIndex);
         if (simIso.isEmpty()) simIso = readTelephonyProp(phoneId, slotIndex, "gsm.sim.operator.iso-country");
         if (simOp.isEmpty()) simOp = readTelephonyProp(phoneId, slotIndex, "gsm.sim.operator.numeric");
@@ -255,7 +258,7 @@ public final class SimInspector {
         if (mode == PrivMode.SHIZUKU) {
             return false;
         }
-        // AUTO：Shizuku 可用时优先用 Shizuku（免 fork 更省开销），否则回退已授权的 Root
+        // AUTO: prefer Shizuku when usable (no fork, cheaper), else fall back to granted Root
         if (isShizukuUsable()) return false;
         return RootShell.isRootUsableQuietly(context);
     }
@@ -396,6 +399,24 @@ public final class SimInspector {
         return prop.isEmpty() ? "UNKNOWN" : prop;
     }
 
+    /**
+     * Localized display label for a SIM state code from getSimStateLabel().
+     * The code itself stays a stable English identifier (callers compare it);
+     * only this display form is localized.
+     */
+    public static String getSimStateDisplayLabel(Context context, int slotIndex) {
+        String code = getSimStateLabel(context, slotIndex);
+        if ("READY".equals(code) || "LOADED".equals(code)) return L.t("Ready", "جاهزة");
+        if ("ABSENT".equals(code)) return L.t("No SIM", "لا توجد شريحة");
+        if ("NOT_READY".equals(code)) return L.t("Not ready", "غير جاهزة");
+        if ("PIN_REQUIRED".equals(code)) return L.t("PIN required", "يلزم إدخال PIN");
+        if ("PUK_REQUIRED".equals(code)) return L.t("PUK required", "يلزم إدخال PUK");
+        if ("IO_ERROR".equals(code)) return L.t("Card I/O error", "خطأ في قراءة الشريحة");
+        if ("RESTRICTED".equals(code)) return L.t("Restricted", "مقيّدة");
+        if ("UNKNOWN".equals(code)) return L.t("Unknown", "غير معروفة");
+        return code;
+    }
+
     public static boolean isSimReadyForApply(Context context, SimAuditInfo sim) {
         if (sim == null || sim.subId <= 0) return false;
         if (!sim.simOperator.isEmpty() || !sim.simCountryIso.isEmpty()) return true;
@@ -418,7 +439,8 @@ public final class SimInspector {
                 Class<?> stub = Class.forName("com.android.internal.telephony.ICarrierConfigLoader$Stub");
                 Object loader = stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
                 if (loader != null) {
-                    // 委派态下仅传真实自身包名，严禁伪造 android / com.android.shell / null 触发安全审计异常
+                    // Delegated mode: pass only our real package name; never forge android /
+                    // com.android.shell / null, which trips security-audit failures
                     String pkg = context.getPackageName();
                     try {
                         Method m = loader.getClass().getMethod("getConfigForSubIdWithFeature", int.class, String.class, String.class);

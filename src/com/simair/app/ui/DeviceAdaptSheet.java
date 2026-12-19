@@ -23,13 +23,15 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import com.simair.app.core.DeviceEnvDetector;
 import com.simair.app.core.OriginBackupStore;
+import com.simair.app.i18n.L;
 import java.util.Locale;
 
 /**
- * 苹果风「设备识别与系统界面适配」抽屉：
- * 1) 完整展示自动识别到的设备硬件、ROM 系统名称与 Android 版本 (API 26–37+)；
- * 2) 透明列出当前 Android 版本已启用的视觉适配能力矩阵；
- * 3) 支持在「自动按系统适配」与「Apple Liquid Glass / 各品牌系统专属风格」间实时热切换。
+ * Apple-style device detection and UI adaptation sheet:
+ * 1) shows detected hardware, ROM name and Android version (API 26-37+);
+ * 2) lists the visual adaptation capabilities enabled on this version;
+ * 3) live-switches between auto system adaptation and per-brand styles
+ *    (including Apple Liquid Glass).
  */
 public final class DeviceAdaptSheet {
 
@@ -43,6 +45,7 @@ public final class DeviceAdaptSheet {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         final FrameLayout root = new FrameLayout(context);
+        L.applyDirection(root);
         final View scrim = new View(context);
         scrim.setBackgroundColor(pal.dark ? 0x99000000 : 0x5A000000);
         scrim.setAlpha(0f);
@@ -81,7 +84,7 @@ public final class DeviceAdaptSheet {
             public void onClick(View v) { dismiss.run(); }
         });
 
-        // 顶部抓手与标题区
+        // Top handle and title area
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -100,7 +103,7 @@ public final class DeviceAdaptSheet {
         header.addView(titleRow, trLp);
 
         TextView titleTv = new TextView(context);
-        titleTv.setText("设备识别与界面适配");
+        titleTv.setText(L.t("Device detection & UI adaptation", "اكتشاف الجهاز وتكييف الواجهة"));
         titleTv.setTextSize(20f);
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleTv.setTextColor(pal.textPrimary);
@@ -114,7 +117,7 @@ public final class DeviceAdaptSheet {
         titleRow.addView(closeBtn);
         sheet.addView(header);
 
-        // 下拉手势关闭
+        // Drag down to dismiss
         header.setOnTouchListener(new View.OnTouchListener() {
             float downY;
             @Override
@@ -153,27 +156,27 @@ public final class DeviceAdaptSheet {
         sv.addView(body, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 1. 本机系统识别总览卡片
-        body.addView(makeSectionLabel(context, pal, "自动识别到的设备信息", 4));
+        // 1. Detected system overview card
+        body.addView(makeSectionLabel(context, pal, L.t("Detected device info", "معلومات الجهاز المكتشفة"), 4));
 
         LinearLayout infoCard = new LinearLayout(context);
         infoCard.setOrientation(LinearLayout.VERTICAL);
         infoCard.setBackground(UiKit.appleCard(context, pal));
 
-        addSpecRow(context, pal, infoCard, "系统名称", dev.osDisplayName + " (" + dev.romFamily.styleTag + ")", pal.accentText, true);
+        addSpecRow(context, pal, infoCard, L.t("System", "النظام"), dev.osDisplayName + " (" + dev.romFamily.getStyleTag() + ")", pal.accentText, true);
         infoCard.addView(UiKit.makeHairline(context, pal, 16));
-        addSpecRow(context, pal, infoCard, "Android 版本", dev.getAndroidLabel(), pal.textPrimary, false);
+        addSpecRow(context, pal, infoCard, L.t("Android version", "إصدار Android"), dev.getAndroidLabel(), pal.textPrimary, false);
         infoCard.addView(UiKit.makeHairline(context, pal, 16));
-        addSpecRow(context, pal, infoCard, "设备型号", dev.marketModel + " (" + dev.manufacturer + ")", pal.textPrimary, false);
+        addSpecRow(context, pal, infoCard, L.t("Device model", "طراز الجهاز"), dev.marketModel + " (" + dev.manufacturer + ")", pal.textPrimary, false);
         infoCard.addView(UiKit.makeHairline(context, pal, 16));
         String screenStr = dev.screenWidthPx + "×" + dev.screenHeightPx + " · "
                 + Math.round(dev.refreshRateHz) + "Hz · sw" + dev.smallestWidthDp + "dp";
-        addSpecRow(context, pal, infoCard, "显示与架构", screenStr + " · " + dev.cpuAbi, pal.textSecondary, false);
+        addSpecRow(context, pal, infoCard, L.t("Display & architecture", "الشاشة والمعمارية"), screenStr + " \u00b7 " + dev.cpuAbi, pal.textSecondary, false);
         infoCard.addView(UiKit.makeHairline(context, pal, 16));
-        addSpecRow(context, pal, infoCard, "当前生效界面", pal.activeStyleName, pal.ok, true);
+        addSpecRow(context, pal, infoCard, L.t("Active UI style", "نمط الواجهة الفعّال"), pal.activeStyleName(), pal.ok, true);
         body.addView(infoCard);
 
-        // 版本适配能力说明脚标
+        // Version adaptation tier footnote
         TextView tierFooter = new TextView(context);
         tierFooter.setText(dev.getAndroidTierDesc());
         tierFooter.setTextSize(12f);
@@ -182,15 +185,15 @@ public final class DeviceAdaptSheet {
         tierFooter.setPadding(UiKit.dp(context, 10), UiKit.dp(context, 8), UiKit.dp(context, 10), UiKit.dp(context, 4));
         body.addView(tierFooter);
 
-        // 2. Android 版本适配能力标签组
+        // 2. Android version capability chips
         LinearLayout capsRow1 = new LinearLayout(context);
         capsRow1.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams cr1Lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cr1Lp.topMargin = UiKit.dp(context, 6);
-        capsRow1.addView(makeCapChip(context, pal, "沉浸全屏", true), weightLp(context, true));
-        capsRow1.addView(makeCapChip(context, pal, "窗口毛玻璃", dev.supportsWindowBlur), weightLp(context, true));
-        capsRow1.addView(makeCapChip(context, pal, "动态取色", dev.supportsDynamicColor), weightLp(context, false));
+        capsRow1.addView(makeCapChip(context, pal, L.t("Immersive fullscreen", "ملء شاشة غامر"), true), weightLp(context, true));
+        capsRow1.addView(makeCapChip(context, pal, L.t("Window blur", "ضبابية النافذة"), dev.supportsWindowBlur), weightLp(context, true));
+        capsRow1.addView(makeCapChip(context, pal, L.t("Dynamic color", "لون ديناميكي"), dev.supportsDynamicColor), weightLp(context, false));
         body.addView(capsRow1, cr1Lp);
 
         LinearLayout capsRow2 = new LinearLayout(context);
@@ -198,13 +201,16 @@ public final class DeviceAdaptSheet {
         LinearLayout.LayoutParams cr2Lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cr2Lp.topMargin = UiKit.dp(context, 6);
-        capsRow2.addView(makeCapChip(context, pal, "挖孔安全区", dev.supportsDisplayCutout), weightLp(context, true));
-        capsRow2.addView(makeCapChip(context, pal, "圆角同心", dev.supportsRoundedCorners), weightLp(context, true));
-        capsRow2.addView(makeCapChip(context, pal, Math.round(dev.refreshRateHz) + "Hz 动效", dev.refreshRateHz >= 89f), weightLp(context, false));
+        capsRow2.addView(makeCapChip(context, pal, L.t("Cutout safe area", "منطقة آمنة للثقب"), dev.supportsDisplayCutout), weightLp(context, true));
+        capsRow2.addView(makeCapChip(context, pal, L.t("Concentric corners", "زوايا متناسقة"), dev.supportsRoundedCorners), weightLp(context, true));
+        capsRow2.addView(makeCapChip(context, pal,
+                L.f("%1$dHz motion", "حركة %1$dHz", (int) Math.round(dev.refreshRateHz)),
+                dev.refreshRateHz >= 89f), weightLp(context, false));
         body.addView(capsRow2, cr2Lp);
 
-        // 3. 系统界面风格适配器（默认 AUTO，也可随时切换体验其它系统风格或纯 Apple Liquid Glass）
-        body.addView(makeSectionLabel(context, pal, "系统视觉适配方案（点击实时切换）", 18));
+        // 3. UI style adapter (AUTO by default; switch live to other styles)
+        body.addView(makeSectionLabel(context, pal,
+                L.t("System visual style (tap to switch live)", "النمط البصري للنظام (اضغط للتبديل المباشر)"), 18));
 
         LinearLayout styleCard = new LinearLayout(context);
         styleCard.setOrientation(LinearLayout.VERTICAL);
@@ -228,20 +234,21 @@ public final class DeviceAdaptSheet {
             float botR = (i == modes.length - 1) ? pal.cardRadiusDp : 0f;
             row.setBackground(UiKit.rippleInsetRow(context, pal, topR, botR));
 
-            // 左侧双色主题色点
+            // Leading theme color swatch
             View swatch = new View(context);
             swatch.setBackground(UiKit.roundRect(context, previewPal.accent, 11,
                     pal.dark ? 0x33FFFFFF : 0x1A000000, 1f));
             LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(UiKit.dp(context, 22), UiKit.dp(context, 22));
-            swLp.rightMargin = UiKit.dp(context, 14);
+            swLp.setMarginEnd(UiKit.dp(context, 14));
             row.addView(swatch, swLp);
 
             LinearLayout texts = new LinearLayout(context);
             texts.setOrientation(LinearLayout.VERTICAL);
             TextView nameTv = new TextView(context);
             String title = mode == UiKit.UiStyleMode.AUTO
-                    ? ("自动适配 · " + dev.osDisplayName + "（推荐）")
-                    : mode.title;
+                    ? L.f("Auto adapt \u00b7 %1$s (recommended)", "تكيّف تلقائي \u00b7 %1$s (موصى به)",
+                            dev.osDisplayName)
+                    : styleTitle(mode);
             nameTv.setText(title);
             nameTv.setTextSize(15f);
             nameTv.setTypeface(Typeface.create("sans-serif-medium", isSelected ? Typeface.BOLD : Typeface.NORMAL));
@@ -250,8 +257,10 @@ public final class DeviceAdaptSheet {
 
             TextView subTv = new TextView(context);
             String sub = mode == UiKit.UiStyleMode.AUTO
-                    ? ("识别到 " + dev.osDisplayName + "，自动融合 Apple 质感与本机圆角/色板")
-                    : mode.desc;
+                    ? L.f("Detected %1$s; blends Apple polish with this device's corners and palette",
+                            "تم اكتشاف %1$s؛ يدمج لمسة Apple مع زوايا هذا الجهاز ولوحة ألوانه",
+                            dev.osDisplayName)
+                    : styleDesc(mode);
             subTv.setText(sub);
             subTv.setTextSize(12f);
             subTv.setTextColor(pal.textSecondary);
@@ -302,6 +311,68 @@ public final class DeviceAdaptSheet {
                 .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
     }
 
+    private static String styleTitle(UiKit.UiStyleMode mode) {
+        switch (mode) {
+            case APPLE_GLASS:
+                return "Apple Liquid Glass";
+            case ORIGIN_OS:
+                return L.t("OriginOS Atomic Light", "OriginOS ضوء ذرّي");
+            case HYPER_OS:
+                return L.t("HyperOS Minimal", "HyperOS بسيط");
+            case COLOR_OS:
+                return L.t("ColorOS Aquatic Fluid", "ColorOS انسيابي مائي");
+            case ONE_UI:
+                return L.t("One UI Spacious", "One UI واسع");
+            case HARMONY_MAGIC:
+                return "Harmony / MagicOS";
+            case OXYGEN_OS:
+                return L.t("OxygenOS Burdenless", "OxygenOS خفيف");
+            case FLYME:
+                return L.t("Flyme Fresh Breath", "Flyme نَفَس منعش");
+            case PIXEL_AOSP:
+                return L.t("Pixel Dynamic Color", "Pixel لون ديناميكي");
+            case AUTO:
+            default:
+                return L.t("Auto adapt", "تكيّف تلقائي");
+        }
+    }
+
+    private static String styleDesc(UiKit.UiStyleMode mode) {
+        switch (mode) {
+            case APPLE_GLASS:
+                return L.t("Pure Apple liquid glass with iOS whitespace",
+                        "زجاج Apple السائل النقي مع مساحات iOS البيضاء");
+            case ORIGIN_OS:
+                return L.t("Blue-river teal clarity \u00b7 24dp atomic continuous corners",
+                        "صفاء أزرق مائي \u00b7 زوايا ذرّية متصلة 24dp");
+            case HYPER_OS:
+                return L.t("Hyper blue tones \u00b7 high-contrast airy whitespace",
+                        "درجات زرقاء فائقة \u00b7 مساحات بيضاء هوائية عالية التباين");
+            case COLOR_OS:
+                return L.t("Warm fluid palette \u00b7 soft translucent cards",
+                        "لوحة انسيابية دافئة \u00b7 بطاقات ناعمة شبه شفافة");
+            case ONE_UI:
+                return L.t("Large thumb-friendly viewport \u00b7 extra-round 26dp corners",
+                        "منطقة عرض كبيرة مريحة للإبهام \u00b7 زوايا فائقة الاستدارة 26dp");
+            case HARMONY_MAGIC:
+                return L.t("Elegant cobalt blue \u00b7 fine highlight outlines",
+                        "أزرق كوبالت أنيق \u00b7 حدود إبراز دقيقة");
+            case OXYGEN_OS:
+                return L.t("High-contrast order \u00b7 crisp precise corners",
+                        "نظام عالي التباين \u00b7 زوايا حادة دقيقة");
+            case FLYME:
+                return L.t("Fresh cyan-blue \u00b7 fine breathing dividers",
+                        "أزرق سماوي منعش \u00b7 فواصل رفيعة متنفّسة");
+            case PIXEL_AOSP:
+                return L.t("Android 12+ wallpaper Monet color blending",
+                        "دمج ألوان Monet من خلفية Android 12+");
+            case AUTO:
+            default:
+                return L.t("Matches the detected system automatically",
+                        "يطابق النظام المكتشف تلقائياً");
+        }
+    }
+
     private static TextView makeSectionLabel(Context ctx, UiKit.Palette pal, String text, int topMarginDp) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
@@ -312,7 +383,7 @@ public final class DeviceAdaptSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = UiKit.dp(ctx, topMarginDp);
         lp.bottomMargin = UiKit.dp(ctx, 8);
-        lp.leftMargin = UiKit.dp(ctx, 10);
+        lp.setMarginStart(UiKit.dp(ctx, 10));
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -338,7 +409,7 @@ public final class DeviceAdaptSheet {
         vTv.setTypeface(boldVal ? Typeface.create("sans-serif-medium", Typeface.BOLD) : Typeface.DEFAULT);
         vTv.setTextColor(valueColor);
         LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        vLp.leftMargin = UiKit.dp(ctx, 12);
+        vLp.setMarginStart(UiKit.dp(ctx, 12));
         row.addView(vTv, vLp);
 
         card.addView(row);
@@ -357,9 +428,9 @@ public final class DeviceAdaptSheet {
         return tv;
     }
 
-    private static LinearLayout.LayoutParams weightLp(Context ctx, boolean rightGap) {
+    private static LinearLayout.LayoutParams weightLp(Context ctx, boolean endGap) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        if (rightGap) lp.rightMargin = UiKit.dp(ctx, 6);
+        if (endGap) lp.setMarginEnd(UiKit.dp(ctx, 6));
         return lp;
     }
 

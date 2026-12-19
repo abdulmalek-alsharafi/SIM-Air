@@ -1,6 +1,7 @@
 package com.simair.app.core;
 
 import android.content.Context;
+import com.simair.app.i18n.L;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -13,26 +14,60 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * GitHub Releases 自动检查更新引擎 + 本地完整版本更新日志库：
- * 1) 主通道：GitHub Releases Latest API（获取版本号、更新说明、APK 直链与体积）；
- * 2) 降级通道：GitHub Web /releases/latest 302 重定向解析（彻底规避匿名 API 60次/小时限流）；
- * 3) 语义版本号严格比对（SemVer），支持启动静默冷却检查与忽略指定版本。
+ * GitHub Releases update checker + built-in full changelog:
+ * 1) primary channel: GitHub Releases Latest API (version, release notes,
+ *    direct APK link and size);
+ * 2) fallback channel: GitHub Web /releases/latest 302 redirect parsing
+ *    (avoids the anonymous API limit of 60 requests/hour);
+ * 3) strict SemVer comparison, silent launch checks with a cooldown, and
+ *    ignoring a specific version.
+ *
+ * All endpoints come from AppMeta and point at this fork
+ * (abdulmalek-alsharafi/SIM-Air); no upstream API URL is hardcoded here.
+ * Fetched release notes are shown as published; only the surrounding
+ * strings are localized.
  */
 public final class UpdateChecker {
-    // 静默自动检查最小冷却间隔：6 小时
+    // Minimum cooldown between silent auto-checks: 6 hours
     public static final long AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L;
 
     public static final class ChangelogEntry {
         public final String version;
         public final String date;
+        /** Tag resolved in the language active when the entry was built. */
         public final String tag;
+        /** Items resolved in the language active when the entry was built. */
         public final List<String> items;
+        public final String tagEn;
+        public final String tagAr;
+        public final List<String> itemsEn;
+        public final List<String> itemsAr;
 
         public ChangelogEntry(String version, String date, String tag, List<String> items) {
+            this(version, date, tag, tag, items, items);
+        }
+
+        public ChangelogEntry(String version, String date,
+                              String tagEn, String tagAr,
+                              List<String> itemsEn, List<String> itemsAr) {
             this.version = version;
             this.date = date;
-            this.tag = tag;
-            this.items = items;
+            this.tagEn = tagEn;
+            this.tagAr = tagAr;
+            this.itemsEn = itemsEn;
+            this.itemsAr = itemsAr;
+            this.tag = L.t(tagEn, tagAr);
+            this.items = L.isArabic() ? itemsAr : itemsEn;
+        }
+
+        /** Tag in the currently active language (follows a language switch). */
+        public String getTag() {
+            return L.t(tagEn, tagAr);
+        }
+
+        /** Items in the currently active language (follows a language switch). */
+        public List<String> getItems() {
+            return L.isArabic() ? itemsAr : itemsEn;
         }
     }
 
@@ -96,9 +131,7 @@ public final class UpdateChecker {
         return lastResult;
     }
 
-    /**
-     * 判断本次冷启动是否应该执行静默自动检查。
-     */
+    /** Whether this cold start should run a silent auto-check. */
     public static boolean shouldAutoCheckNow(Context context) {
         if (context == null) return false;
         if (!OriginBackupStore.isAutoCheckUpdateEnabled(context)) return false;
@@ -108,48 +141,52 @@ public final class UpdateChecker {
         return diff < 0 || diff >= AUTO_CHECK_INTERVAL_MS;
     }
 
-    /**
-     * 执行一次远端最新版本检查（必须在后台线程调用）。
-     */
+    /** Runs one remote latest-version check (call from a background thread). */
     public static CheckResult checkLatest(Context context, boolean manual) {
         long now = System.currentTimeMillis();
         String current = AppMeta.VERSION_NAME;
-        LogStore.info("开始检查更新 (current=v" + current + ", manual=" + manual + ")");
+        LogStore.info(L.t("Checking for updates", "جارٍ التحقق من التحديثات")
+                + " (current=v" + current + ", manual=" + manual + ")");
 
-        // 1. 优先尝试 GitHub Releases API（信息最完整：含更新日志与 APK 精确直链）
+        // 1. GitHub Releases API first (most complete: notes + exact APK link)
         CheckResult apiRes = fetchViaGitHubApi(current, now);
         if (apiRes != null && apiRes.ok) {
             lastResult = apiRes;
             if (context != null) {
                 OriginBackupStore.setLastUpdateCheckTime(context, now);
             }
-            LogStore.ok("检查更新完成(API): latest=v" + apiRes.latestVersion + " hasUpdate=" + apiRes.hasUpdate);
+            LogStore.ok(L.t("Update check done (API)", "اكتمل التحقق من التحديثات (API)")
+                    + ": latest=v" + apiRes.latestVersion + " hasUpdate=" + apiRes.hasUpdate);
             return apiRes;
         }
 
-        // 2. API 不可达或触发限流时，降级解析 Web /releases/latest 302 重定向
+        // 2. API unreachable or rate-limited: fall back to the Web /releases/latest 302 redirect
         CheckResult webRes = fetchViaWebRedirect(current, now);
         if (webRes != null && webRes.ok) {
             lastResult = webRes;
             if (context != null) {
                 OriginBackupStore.setLastUpdateCheckTime(context, now);
             }
-            LogStore.ok("检查更新完成(Web): latest=v" + webRes.latestVersion + " hasUpdate=" + webRes.hasUpdate);
+            LogStore.ok(L.t("Update check done (Web)", "اكتمل التحقق من التحديثات (Web)")
+                    + ": latest=v" + webRes.latestVersion + " hasUpdate=" + webRes.hasUpdate);
             return webRes;
         }
 
         String errMsg;
         if (webRes != null && !webRes.errorMsg.isEmpty()
-                && (apiRes == null || apiRes.errorMsg.isEmpty() || apiRes.errorMsg.contains("备用通道"))) {
+                && (apiRes == null || apiRes.errorMsg.isEmpty()
+                        || apiRes.errorMsg.contains("fallback channel")
+                        || apiRes.errorMsg.contains("القناة الاحتياطية"))) {
             errMsg = webRes.errorMsg;
         } else if (apiRes != null && !apiRes.errorMsg.isEmpty()) {
             errMsg = apiRes.errorMsg;
         } else if (webRes != null && !webRes.errorMsg.isEmpty()) {
             errMsg = webRes.errorMsg;
         } else {
-            errMsg = "网络连接失败，请稍后重试";
+            errMsg = L.t("Network connection failed. Please try again later.",
+                    "فشل الاتصال بالشبكة. حاول مرة أخرى لاحقًا.");
         }
-        LogStore.warn("检查更新失败: " + errMsg);
+        LogStore.warn(L.t("Update check failed: ", "فشل التحقق من التحديثات: ") + errMsg);
         CheckResult fail = new CheckResult(
                 false, false, current, "", "", "", "", "", 0L,
                 AppMeta.GITHUB_RELEASES_URL, errMsg, "none", now
@@ -177,7 +214,9 @@ public final class UpdateChecker {
                 return new CheckResult(
                         false, false, currentVersion, "", "", "", "", "", 0L,
                         AppMeta.GITHUB_RELEASES_URL,
-                        code == 403 ? "GitHub API 访问受限，正在尝试备用通道" : ("HTTP " + code),
+                        code == 403 ? L.t("GitHub API access is limited; trying the fallback channel",
+                                "الوصول إلى GitHub API مقيّد؛ تتم تجربة القناة الاحتياطية")
+                                : ("HTTP " + code),
                         "api", now
                 );
             }
@@ -261,14 +300,18 @@ public final class UpdateChecker {
                     return new CheckResult(
                             true, hasUpdate, currentVersion, cleanVer,
                             AppMeta.APP_NAME + " v" + cleanVer, "",
-                            "检测到 GitHub 新版本 v" + cleanVer + "，点击下方按钮前往下载安装或查看完整发布说明。",
+                            L.f("A new GitHub release v%1$s is available. Use the button below to download and install it, or view the full release notes.",
+                                    "يتوفر إصدار جديد على GitHub برقم v%1$s. استخدم الزر أدناه لتنزيله وتثبيته، أو اعرض ملاحظات الإصدار الكاملة.",
+                                    cleanVer),
                             apkUrl, 0L, resolvedLoc, "", "GitHub Web", now
                     );
                 }
             }
             return new CheckResult(
                     false, false, currentVersion, "", "", "", "", "", 0L,
-                    AppMeta.GITHUB_RELEASES_URL, "备用通道返回 HTTP " + code, "web", now
+                    AppMeta.GITHUB_RELEASES_URL,
+                    L.f("The fallback channel returned HTTP %1$d", "أعادت القناة الاحتياطية HTTP %1$d", code),
+                    "web", now
             );
         } catch (Throwable t) {
             return new CheckResult(
@@ -282,9 +325,7 @@ public final class UpdateChecker {
         }
     }
 
-    /**
-     * 规范化版本号（去前缀 v/V 与后缀元数据）。
-     */
+    /** Normalizes a version string (strips the v/V prefix). */
     public static String normalizeVersion(String raw) {
         if (raw == null) return "";
         String s = raw.trim();
@@ -295,8 +336,8 @@ public final class UpdateChecker {
     }
 
     /**
-     * 语义化版本号比对：
-     * > 0 表示 a 比 b 新；0 表示相同；< 0 表示 a 比 b 旧。
+     * Semantic version comparison:
+     * > 0 when a is newer than b, 0 when equal, < 0 when a is older.
      */
     public static int compareVersions(String a, String b) {
         String na = stripPreRelease(normalizeVersion(a));
@@ -349,7 +390,7 @@ public final class UpdateChecker {
                 continue;
             }
             if (t.startsWith("### ")) {
-                t = "【" + t.substring(4).trim() + "】";
+                t = t.substring(4).trim();
             } else if (t.startsWith("## ")) {
                 t = t.substring(3).trim();
             } else if (t.startsWith("# ")) {
@@ -384,11 +425,16 @@ public final class UpdateChecker {
     }
 
     private static String simplifyNetError(Throwable t) {
-        if (t == null) return "网络连接失败";
+        if (t == null) return L.t("Network connection failed", "فشل الاتصال بالشبكة");
         String name = t.getClass().getSimpleName();
-        if (name.contains("UnknownHost")) return "无法解析 GitHub 域名，请检查网络或代理";
-        if (name.contains("Timeout")) return "连接 GitHub 超时，请稍后重试";
-        if (name.contains("SSL") || name.contains("Cert")) return "HTTPS 安全连接异常";
+        if (name.contains("UnknownHost")) return L.t(
+                "Could not resolve the GitHub host. Check your network or proxy.",
+                "تعذّر تحليل مضيف GitHub. تحقق من الشبكة أو الوكيل.");
+        if (name.contains("Timeout")) return L.t(
+                "Connecting to GitHub timed out. Please try again later.",
+                "انتهت مهلة الاتصال بـ GitHub. حاول مرة أخرى لاحقًا.");
+        if (name.contains("SSL") || name.contains("Cert")) return L.t(
+                "HTTPS secure connection error", "خطأ في الاتصال الآمن HTTPS");
         String m = t.getMessage();
         return (m != null && !m.isEmpty()) ? (name + ": " + m) : name;
     }
@@ -406,129 +452,199 @@ public final class UpdateChecker {
     }
 
     /**
-     * 内置离线可读的完整版本演进更新日志（无网络也可随时查阅）。
+     * Built-in offline changelog of the full version history (readable
+     * without a network connection), in English and Arabic. Entries are
+     * built here, in a method, so L.t(...) never runs in a static
+     * initializer and the language follows the current setting.
      */
     public static List<ChangelogEntry> getLocalChangelog() {
         List<ChangelogEntry> list = new ArrayList<>();
         list.add(new ChangelogEntry(
-                "3.0.0",
-                "2026-12-19",
-                "全新品牌",
+                "3.1.0", "2026-12-19",
+                "Arabic + English", "العربية والإنجليزية",
                 Arrays.asList(
-                        "全新独立品牌正式升级为「SIM Air 3.0」，启用独立应用包名 com.simair.app 与全套独立配置、日志与自动更新通道。",
-                        "启用全新原创浅蓝色双星环 SIM 图标（清透晴空蓝渐变 + 雾白切角 SIM + 悬浮双星环），同步适配 Android 13+ 莫奈单色主题图标与状态栏通知矢量小图标。",
-                        "全面重构并加固核心界面交互、生命周期安全、弹窗滚动适配与全系统深浅色对比度体验。"
+                        "This fork of SIM Air: full Arabic localization with right-to-left layout throughout the app.",
+                        "English is now the base language and Chinese has been removed completely.",
+                        "The language follows the device by default, with an in-app switcher to force Arabic or English.",
+                        "The donate sheet has been removed.",
+                        "Update checks now point to this fork's GitHub releases. Based on the upstream SIM-Air project by ken-0819."
+                ),
+                Arrays.asList(
+                        "هذه النسخة المفرّعة من SIM Air: تعريب كامل مع تخطيط من اليمين إلى اليسار في التطبيق كله.",
+                        "أصبحت الإنجليزية هي اللغة الأساسية وأُزيلت الصينية بالكامل.",
+                        "تتبع اللغة لغة الجهاز افتراضيًا، مع مبدّل داخل التطبيق لفرض العربية أو الإنجليزية.",
+                        "أُزيلت ورقة التبرع.",
+                        "أصبح التحقق من التحديثات يشير إلى إصدارات هذه النسخة على GitHub. مبني على مشروع SIM-Air الأصلي من ken-0819."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.5.1",
-                "2026-12-15",
-                "还原专修",
+                "3.0.0", "2026-12-19",
+                "New brand", "هوية جديدة",
                 Arrays.asList(
-                        "彻底修复一加 Ace 5 / ColorOS 15（Android 15 QPR2+）在 KernelSU / Magisk 原生 Root 及 Shizuku 模式下点击「还原」后国家码与运营商名仍卡在伪装值（如 ovIso=jp / simName=NTT docomo）的顽固 Bug。",
-                        "根治 Android 15 QPR2+ secureOverrideConfig 拦截 UID 0 执行 persistent=true 导致的残留问题：Root 还原新增 IPhoneSubInfo 直读真实 ICCID + 无条件扫描清理 com.android.phone / carrierconfig 跨 CarrierId 持久化 override XML，同步预防新写入时在 Android 15–17 落盘持久化 XML。",
-                        "修复还原阶段的异步 mHandler.post() 竞态与重载顺序缺陷：先同步轮询排空回写脉冲，并将非小米机型的 LOADED 刷新移至终态核验之前，杜绝核验后盲目重载把磁盘旧覆写重新拉回内存。",
-                        "升级两阶段运行时对冲引擎（先写回真实国家码与运营商名，再以 AOSP 默认空值对冲清零 ovIso/ovCar 并自检防回弹），同时修正还原未完全生效时的日志级别与状态提示。"
+                        "Rebranded as the independent SIM Air 3.0, with its own package name com.simair.app and its own settings, logs and auto-update channel.",
+                        "New original light-blue double-ring SIM icon (clear sky-blue gradient, frosted cut-corner SIM, floating double star ring), with Android 13+ themed monochrome icon and status-bar vector icon support.",
+                        "Core UI interactions, lifecycle safety, dialog scrolling and system-wide light/dark contrast were rebuilt and hardened."
+                ),
+                Arrays.asList(
+                        "أُعيد إطلاق التطبيق بهوية مستقلة باسم SIM Air 3.0، بحزمة خاصة com.simair.app وإعدادات وسجلات وقناة تحديث تلقائي خاصة به.",
+                        "أيقونة شريحة جديدة أصلية بحلقتين باللون الأزرق الفاتح (تدرج أزرق سماوي صافٍ، شريحة بيضاء ضبابية بزاوية مقصوصة، وحلقة نجوم مزدوجة عائمة)، مع دعم أيقونة Android 13+ أحادية اللون وأيقونة شريط الحالة.",
+                        "أُعيد بناء تفاعلات الواجهة الأساسية وسلامة دورة الحياة وتمرير الحوارات وتباين الوضعين الفاتح والداكن على مستوى النظام وتم تحصينها."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.5.0",
-                "2026-12-14",
-                "体验升级",
+                "2.5.1", "2026-12-15",
+                "Restore fixes", "إصلاحات الاستعادة",
                 Arrays.asList(
-                        "新增「网络显示名未变更」智能提示弹窗：当修改时部分 ROM 或基带限制导致网络显示名未能更改时，自动弹出卡片式说明，清晰给出解决方法（开关飞行模式、开启深度模式、飞行模式+Wi-Fi、原生 Root）以及对各类 App 是否存在实际影响。",
-                        "全面重构原始 SIM 名称备份与还原：进入应用即自动记录每张 SIM 卡的真实原始运营商名、卡槽显示名与网络名（完整兼容非四大运营商 / 虚拟运营商 / 自定义卡槽名），彻底修复还原后错误变成 China Unicom 的问题。",
-                        "全面增强原生 Root 权限获取与兼容性：新增 /debug_ramdisk/su 与 Magisk / KernelSU / KernelSU Next / SukiSU / APatch 管理器识别，新增 su -c / stdin 交互管道 / --mount-master 多策略自动回退，改用环境变量传参杜绝 stdin 截断，修复部分已 Root 设备无法授权或无响应的问题。",
-                        "未检测到 Shizuku 权限时在顶部通道卡、提权抽屉与操作提示中直接提供 Shevery（Shizuku 增强分支）GitHub 仓库链接，并支持一键拉起已安装的 Shevery。",
-                        "新增中国广电（46015）专属提醒：检测到广电用户启用「深度无痕模式」或以深度模式应用时，主动弹出提醒告知 5G 将降级为 4G，并支持一键切回兼容模式保留 5G。",
-                        "重新梳理与优化主界面 Apple HIG 分组排版：将原 6 行混合配置拆分为「掩埋目标」与「引擎与防护」两大清晰分组，优化间距、对齐、雷达瓷砖信息层次与弹窗视觉节奏。"
+                        "Fixed the stubborn bug on OnePlus Ace 5 / ColorOS 15 (Android 15 QPR2+) where, under KernelSU / Magisk native Root or Shizuku, tapping Restore left the country code and carrier name stuck on spoofed values (e.g. ovIso=jp / simName=NTT docomo).",
+                        "Root-caused the residue left when Android 15 QPR2+ secureOverrideConfig blocks UID 0 from persistent=true: Root restore now reads the real ICCID directly via IPhoneSubInfo and unconditionally scans and cleans cross-CarrierId persisted override XML under com.android.phone / carrierconfig, and prevents new writes from persisting XML on Android 15-17.",
+                        "Fixed async mHandler.post() races and reload ordering during restore: write-back pulses are drained by synchronous polling first, and the non-Xiaomi LOADED refresh moved before final verification, so a blind reload after verification can no longer pull the old on-disk override back into memory.",
+                        "Upgraded the two-stage runtime neutralization engine (write back the real country code and carrier name first, then zero ovIso/ovCar with AOSP default empty values and self-check against rebound), and corrected log levels and status hints when a restore does not fully take effect."
+                ),
+                Arrays.asList(
+                        "أُصلح الخلل العنيد في OnePlus Ace 5 / ColorOS 15 (Android 15 QPR2+) حيث كان النقر على الاستعادة تحت KernelSU / Magisk Root الأصلي أو Shizuku يترك رمز الدولة واسم المشغّل عالقين على القيم المزيفة (مثل ovIso=jp / simName=NTT docomo).",
+                        "عولج سبب البقايا عندما يمنع secureOverrideConfig في Android 15 QPR2+ المستخدم UID 0 من persistent=true: أصبحت الاستعادة عبر Root تقرأ ICCID الحقيقي مباشرة عبر IPhoneSubInfo وتمسح وتنظّف دون شرط ملفات XML للتجاوزات المحفوظة عبر CarrierId تحت com.android.phone / carrierconfig، وتمنع الكتابات الجديدة من حفظ XML على Android 15-17.",
+                        "أُصلحت سباقات mHandler.post() غير المتزامنة وترتيب إعادة التحميل أثناء الاستعادة: تُفرّغ نبضات إعادة الكتابة بالاستطلاع المتزامن أولًا، ونُقل تحديث LOADED لغير أجهزة Xiaomi إلى ما قبل التحقق النهائي، فلا تعود إعادة تحميل عمياء بعد التحقق بسحب التجاوز القديم من القرص إلى الذاكرة.",
+                        "طُوّر محرك التحييد ثنائي المراحل وقت التشغيل (إعادة كتابة رمز الدولة واسم المشغّل الحقيقيين أولًا، ثم تصفير ovIso/ovCar بقيم AOSP الافتراضية الفارغة والتحقق الذاتي من الارتداد)، وصُححت مستويات السجل وتلميحات الحالة عند عدم اكتمال الاستعادة."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.4.6",
-                "2026-12-13",
-                "紧急修复",
+                "2.5.0", "2026-12-14",
+                "Experience upgrade", "تحسين التجربة",
                 Arrays.asList(
-                        "紧急修复小米澎湃OS 3（HyperOS 3 / Android 16）在 v2.4.5 上可能触发黑屏关机/硬重启的严重问题：彻底移除单次写入中重复叠写 3 次 overrideConfig 与强制连续调用 2 次 updateConfigForPhoneId(\"LOADED\") 的高危刷新，Android 15–17 直接采用单次 persistent=false 安全运行时覆写，避免冲击 com.android.phone 与基带重载保护。",
-                        "彻底封死 SIM_STATE_CHANGED 自动恢复无限死循环风暴：废除 2.5 秒短冷却，改为写入完成后持久化计时 30 秒冷却，手动应用/还原同步增加 45 秒防反噬冷却，移除重复触发的 SIM READY 广播监听，并新增「本轮开机单卡槽熔断保护 + 次数上限」——若系统未回读到目标值立即熔断停写。",
-                        "精简委派态 IPC 探测：移除委派上下文下伪造系统包名探测 ICarrierConfigLoader / ISub 的多余尝试，写入后等待刷新改用零额外 IPC 轻量轮询。"
+                        "New smart 'network display name unchanged' dialog: when some ROM or baseband limit prevents the network display name from changing, a card-style explanation appears with fixes (toggle airplane mode, enable deep mode, airplane mode + Wi-Fi, native Root) and whether it actually affects apps.",
+                        "Original SIM name backup and restore were rebuilt: on entry, each SIM's real original carrier name, slot display name and network name are recorded automatically (fully compatible with non-big-four / virtual carriers / custom slot names), fixing restores that wrongly turned into China Unicom.",
+                        "Native Root acquisition and compatibility were strengthened: /debug_ramdisk/su plus Magisk / KernelSU / KernelSU Next / SukiSU / APatch manager detection, su -c / stdin pipe / --mount-master multi-strategy fallback, and environment-variable parameters to eliminate stdin truncation, fixing rooted devices that could not authorize or did not respond.",
+                        "When no Shizuku permission is detected, the top channel card, privilege drawer and action hints now link directly to the Shevery (enhanced Shizuku fork) GitHub repository and can launch an installed Shevery in one tap.",
+                        "New China Broadnet (46015) notice: when a Broadnet user enables deep stealth mode or applies with it, a prompt warns that 5G will drop to 4G and offers one-tap return to compatibility mode to keep 5G.",
+                        "Main screen Apple HIG grouping was reorganized: the mixed 6-row configuration split into clear 'Stealth target' and 'Engine & protection' groups, with better spacing, alignment, radar-tile hierarchy and dialog rhythm."
+                ),
+                Arrays.asList(
+                        "حوار ذكي جديد «لم يتغير اسم عرض الشبكة»: عندما يمنع حدّ في بعض الأنظمة أو المودم تغيير اسم عرض الشبكة، تظهر بطاقة شرح بالحلول (تبديل وضع الطيران، تفعيل الوضع العميق، وضع الطيران + Wi-Fi، Root الأصلي) وما إذا كان يؤثر فعليًا في التطبيقات.",
+                        "أُعيد بناء نسخ اسم الشريحة الأصلي واستعادته: عند الدخول تُسجّل تلقائيًا أسماء المشغّل الأصلية الحقيقية واسم عرض الفتحة واسم الشبكة لكل شريحة (متوافق بالكامل مع المشغّلين خارج الأربعة الكبار / الافتراضيين / أسماء الفتحات المخصصة)، ما أصلح الاستعادات التي كانت تتحول خطأً إلى China Unicom.",
+                        "قُوّي الحصول على Root الأصلي وتوافقه: كشف /debug_ramdisk/su ومديري Magisk / KernelSU / KernelSU Next / SukiSU / APatch، وبدائل su -c / أنبوب stdin / --mount-master متعددة الاستراتيجيات، وتمرير المعاملات بمتغيرات البيئة لمنع اقتطاع stdin، ما أصلح الأجهزة المروّتة التي لم تستطع التفويض أو لم تستجب.",
+                        "عند عدم اكتشاف إذن Shizuku، أصبحت بطاقة القناة العلوية ودرج الصلاحيات وتلميحات الإجراءات تربط مباشرة بمستودع Shevery (نسخة Shizuku المحسّنة) على GitHub وتستطيع تشغيل Shevery المثبت بنقرة واحدة.",
+                        "تنبيه جديد لمستخدمي China Broadnet (46015): عند تفعيل وضع التخفّي العميق أو التطبيق به، يحذّر تنبيه من هبوط 5G إلى 4G ويعرض العودة بنقرة واحدة إلى وضع التوافق للحفاظ على 5G.",
+                        "أُعيد تنظيم تجميع الشاشة الرئيسية بأسلوب Apple HIG: قُسّم الإعداد المختلط من 6 صفوف إلى مجموعتين واضحتين «هدف التخفّي» و«المحرك والحماية»، مع تباعد ومحاذاة وتسلسل لبلاطات الرادار وإيقاع حوارات أفضل."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.4.5",
-                "2026-12-13",
-                "已由2.4.6替代",
+                "2.4.6", "2026-12-13",
+                "Emergency fix", "إصلاح عاجل",
                 Arrays.asList(
-                        "专项适配小米澎湃OS 3（HyperOS 3 / Android 16）：修复审计读取被 MIUI 隐私保护/空白通行证或 Shell 限制拦截导致全字段显示为空的问题，新增底层 SystemProperties 直读兜底与委派权限直读 SubscriptionInfo / CarrierConfig。",
-                        "新增 SIM 未就绪保护与未就绪 SIM 0/6 计分修正，并在日志中新增 ovIso / SIM 状态诊断字段。"
+                        "Emergency fix for Xiaomi HyperOS 3 (Android 16) possibly triggering a black-screen shutdown / hard reboot on v2.4.5: removed the dangerous refresh that stacked overrideConfig 3 times in one write and forced updateConfigForPhoneId(\"LOADED\") twice in a row; Android 15-17 now uses a single persistent=false safe runtime override, avoiding shocks to com.android.phone and baseband reload protection.",
+                        "Sealed the SIM_STATE_CHANGED auto-restore infinite-loop storm: the 2.5-second short cooldown was replaced by a persisted 30-second cooldown after writes complete, manual apply/restore gained a 45-second anti-backlash cooldown, the duplicate SIM READY broadcast listener was removed, and a per-boot per-slot circuit breaker with an attempt cap was added - writing stops immediately if the system does not read back the target value.",
+                        "Streamlined delegated IPC probing: removed the extra attempts that forged system package names to probe ICarrierConfigLoader / ISub in delegated context; post-write refresh waiting now uses lightweight polling with zero extra IPC."
+                ),
+                Arrays.asList(
+                        "إصلاح عاجل لاحتمال تسبب Xiaomi HyperOS 3 (Android 16) في إطفاء بشاشة سوداء / إعادة تشغيل قسرية على v2.4.5: أُزيل التحديث الخطير الذي كان يكدّس overrideConfig ثلاث مرات في كتابة واحدة ويفرض updateConfigForPhoneId(\"LOADED\") مرتين متتاليتين؛ أصبح Android 15-17 يستخدم تجاوزًا آمنًا واحدًا وقت التشغيل بـ persistent=false، تجنبًا لصدمات com.android.phone وحماية إعادة تحميل المودم.",
+                        "أُغلقت عاصفة الحلقة اللانهائية للاستعادة التلقائية عند SIM_STATE_CHANGED: استُبدلت فترة التهدئة القصيرة 2.5 ثانية بفترة محفوظة 30 ثانية بعد اكتمال الكتابات، وأُضيفت فترة 45 ثانية ضد الارتداد للتطبيق/الاستعادة اليدويين، وأُزيل مستمع بث SIM READY المكرر، وأُضيف قاطع دائرة لكل إقلاع ولكل فتحة مع حد للمحاولات - تتوقف الكتابة فورًا إن لم يقرأ النظام القيمة المستهدفة.",
+                        "بُسّط فحص IPC المفوّض: أُزيلت المحاولات الإضافية التي زوّرت أسماء حزم النظام لفحص ICarrierConfigLoader / ISub في السياق المفوّض؛ أصبح انتظار التحديث بعد الكتابة استطلاعًا خفيفًا دون أي IPC إضافي."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.4.4",
-                "2026-12-13",
-                "状态栏修复",
+                "2.4.5", "2026-12-13",
+                "Superseded by 2.4.6", "حلّت محلها 2.4.6",
                 Arrays.asList(
-                        "彻底修复一加 13 / ColorOS 15–16 等机型自定义「运营商 SPN」后状态栏与锁屏运营商名称直接消失的问题：修正 AOSP CarrierConfigEfData 的 spn_display_condition_override_int 位掩码（由错误的 0 改为 3，杜绝 showSpn=false && showPlmn=false 导致显示为空）。",
-                        "修复 AOSP CarrierDisplayNameResolver 在 OPL 非空时落入未实现 TODO 分支导致 PNN 自定义运营商名被忽略的缺陷：改为下发空 OPL 覆盖数组以强制启用 PNN 首项，并同步处理自定义名称中的逗号与留空 SPN 保护。",
-                        "移除兼容模式下会导致 Wi-Fi 通话状态栏变空的 wfc_carrier_name_override_by_pnn_bool 强覆写，并同步加固还原阶段对旧版 spn_display_condition_override_int=0 的彻底中和。"
+                        "Dedicated adaptation for Xiaomi HyperOS 3 (Android 16): fixed audit reads being blocked by MIUI privacy protection / blank pass or Shell limits leaving every field empty, adding direct SystemProperties fallback reads and delegated-permission reads of SubscriptionInfo / CarrierConfig.",
+                        "Added not-ready SIM protection and corrected 0/6 scoring for not-ready SIMs, plus ovIso / SIM state diagnostic fields in the log."
+                ),
+                Arrays.asList(
+                        "تكييف مخصص لـ Xiaomi HyperOS 3 (Android 16): أُصلح حظر قراءات التدقيق بواسطة حماية خصوصية MIUI / التصريح الفارغ أو حدود Shell الذي كان يترك كل الحقول فارغة، مع قراءات احتياطية مباشرة من SystemProperties وقراءات SubscriptionInfo / CarrierConfig بصلاحية مفوّضة.",
+                        "أُضيفت حماية للشريحة غير الجاهزة وصُحح احتساب 0/6 للشرائح غير الجاهزة، مع حقول تشخيص ovIso / حالة الشريحة في السجل."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.4.3",
-                "2026-12-13",
-                "精准还原",
+                "2.4.4", "2026-12-13",
+                "Status bar fix", "إصلاح شريط الحالة",
                 Arrays.asList(
-                        "彻底根治「还原后国家码自动跳回/卡在 JP」的问题：将永不被伪装污染的物理 SIM 真实 IMSI 提升为还原第一权威来源（并支持通过委派 TelephonyManager 直读），彻底拦截旧版被 44010/JP/NTT docomo 污染的本地脏备份与 SubscriptionInfo 缓存。",
-                        "修复美/加/墨等 6 位 PLMN 实体卡（如 T-Mobile US 310260）在国内漫游时反推 MCC/MNC 被误截为 5 位的问题，并增强跨国家脏备份自愈与还原成功后真实快照强制锁定。",
-                        "优化 Shizuku / Root 双通道还原时序：恢复 MCC/MNC 后改为轮询确认 simOperator 与 CarrierId 切回后再清空 CarrierConfig，扩大残留持久化覆写检测范围，并消除后台自动恢复与手动还原的竞态。"
+                        "Fixed the carrier name vanishing from the status bar and lock screen after customizing the carrier SPN on OnePlus 13 / ColorOS 15-16 and similar devices: corrected the AOSP CarrierConfigEfData spn_display_condition_override_int bitmask (from the wrong 0 to 3, eliminating showSpn=false && showPlmn=false blanking the display).",
+                        "Fixed AOSP CarrierDisplayNameResolver falling into an unimplemented TODO branch when OPL is non-empty, ignoring the custom PNN carrier name: an empty OPL override array is now sent to force the first PNN entry, with comma handling in custom names and empty-SPN protection.",
+                        "Removed the wfc_carrier_name_override_by_pnn_bool force-override that blanked the Wi-Fi calling status bar in compatibility mode, and hardened restore to fully neutralize the legacy spn_display_condition_override_int=0."
+                ),
+                Arrays.asList(
+                        "أُصلح اختفاء اسم المشغّل من شريط الحالة وشاشة القفل بعد تخصيص SPN المشغّل على OnePlus 13 / ColorOS 15-16 وأجهزة مشابهة: صُحح قناع بتات spn_display_condition_override_int في AOSP CarrierConfigEfData (من 0 الخاطئ إلى 3، ما يلغي إفراغ العرض بسبب showSpn=false && showPlmn=false).",
+                        "أُصلح سقوط AOSP CarrierDisplayNameResolver في فرع TODO غير منفّذ عند عدم فراغ OPL وتجاهله اسم مشغّل PNN المخصص: تُرسل الآن مصفوفة تجاوز OPL فارغة لفرض أول عنصر PNN، مع معالجة الفواصل في الأسماء المخصصة وحماية SPN الفارغ.",
+                        "أُزيل التجاوز القسري wfc_carrier_name_override_by_pnn_bool الذي كان يفرّغ شريط حالة مكالمات Wi-Fi في وضع التوافق، وحُصّنت الاستعادة لتحييد spn_display_condition_override_int=0 القديم بالكامل."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.4.2",
-                "2026-12-13",
-                "还原修复",
+                "2.4.3", "2026-12-13",
+                "Precise restore", "استعادة دقيقة",
                 Arrays.asList(
-                        "彻底修复 Android 14–17（含红米/小米 HyperOS 等机型）点击「还原」提示成功但 SIM 国家码/运营商名未恢复的问题：新增双步原值回写脉冲引擎，先驱动 UiccProfile 写回真实国家码与运营商名，再彻底清空全部 CarrierConfig 覆盖。",
-                        "修复 Shizuku 审计查询 CarrierConfig 时包名与 UID 不匹配导致的覆盖态漏检与原始备份污染，新增物理 SubscriptionInfo MCC/MNC 与真实 IMSI 多源反推，即使升级前已处于伪装态也能一键真还原。",
-                        "修正还原顺序（先清伪装 CarrierId 持久化缓存 → 恢复 MCC/MNC → 回写国家码 → 彻底清空 → 恢复卡槽名），并新增还原后国家码实值核验，杜绝假成功提示。"
+                        "Root-fixed 'country code jumps back / sticks on JP after restore': the physical SIM's real IMSI, which spoofing never pollutes, is now the top authority for restore (also readable directly via a delegated TelephonyManager), blocking dirty local backups and SubscriptionInfo caches polluted by 44010/JP/NTT docomo.",
+                        "Fixed 6-digit PLMN physical SIMs from the US/Canada/Mexico (e.g. T-Mobile US 310260) roaming domestically having their derived MCC/MNC truncated to 5 digits, and strengthened cross-country dirty-backup self-healing plus forced locking of the real snapshot after a successful restore.",
+                        "Optimized Shizuku / Root dual-channel restore timing: after restoring MCC/MNC, polling now confirms simOperator and CarrierId switched back before clearing CarrierConfig, residual persisted-override detection was widened, and races between background auto-restore and manual restore were eliminated."
+                ),
+                Arrays.asList(
+                        "عولج من الجذر «رجوع رمز الدولة / علوقه على JP بعد الاستعادة»: أصبح IMSI الحقيقي للشريحة الفعلية، الذي لا يلوثه التزييف أبدًا، المرجع الأعلى للاستعادة (ويُقرأ أيضًا مباشرة عبر TelephonyManager مفوّض)، ما يحظر النسخ الاحتياطية المحلية الملوثة وذواكر SubscriptionInfo الملوثة بـ 44010/JP/NTT docomo.",
+                        "أُصلح اقتطاع MCC/MNC المشتق إلى 5 أرقام للشرائح الفعلية ذات PLMN من 6 أرقام من أمريكا/كندا/المكسيك (مثل T-Mobile US 310260) عند التجوال محليًا، وقُوّي الشفاء الذاتي للنسخ الملوثة عبر الدول وتثبيت اللقطة الحقيقية قسرًا بعد استعادة ناجحة.",
+                        "حُسّن توقيت الاستعادة ثنائية القناة Shizuku / Root: بعد استعادة MCC/MNC يؤكد الاستطلاع الآن رجوع simOperator وCarrierId قبل مسح CarrierConfig، ووُسّع كشف التجاوزات المحفوظة المتبقية، وأُلغيت السباقات بين الاستعادة التلقائية في الخلفية واليدوية."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.4.1",
-                "2026-12-13",
-                "自动更新",
+                "2.4.2", "2026-12-13",
+                "Restore fix", "إصلاح الاستعادة",
                 Arrays.asList(
-                        "新增「更新后首次启动更新日志弹窗」：每次版本更新后首次打开应用自动弹出新特性说明，后续进入不再打扰。",
-                        "新增「GitHub 自动检查更新」：启动即自动检测 GitHub 最新 Release（API + Web 重定向双通道防限流），发现新版本主动提醒并提供 APK 直链下载。",
-                        "新增「更新日志与检查更新」抽屉：可随时手动检查更新、开关自动检查并回看全版本更新历程。"
+                        "Fixed Android 14-17 (incl. Redmi/Xiaomi HyperOS) reporting restore success while the SIM country code / carrier name did not recover: added a two-step original-value write-back pulse engine that first drives UiccProfile to write back the real country code and carrier name, then clears every CarrierConfig override.",
+                        "Fixed package-name/UID mismatch when Shizuku audit queries CarrierConfig causing missed override state and polluted origin backups; added multi-source derivation from physical SubscriptionInfo MCC/MNC and the real IMSI, so even a device already spoofed before upgrading can truly restore in one tap.",
+                        "Corrected restore order (clear spoofed CarrierId persisted cache, restore MCC/MNC, write back country code, clear fully, restore slot name) and added post-restore country-code value verification, eliminating false-success prompts."
+                ),
+                Arrays.asList(
+                        "أُصلح إبلاغ Android 14-17 (بما فيه Redmi/Xiaomi HyperOS) بنجاح الاستعادة بينما لم يسترجع رمز دولة الشريحة / اسم المشغّل: أُضيف محرك نبض إعادة كتابة القيمة الأصلية بخطوتين يدفع UiccProfile أولًا لإعادة كتابة رمز الدولة واسم المشغّل الحقيقيين، ثم يمسح كل تجاوزات CarrierConfig.",
+                        "أُصلح عدم تطابق اسم الحزمة/UID عند استعلام تدقيق Shizuku عن CarrierConfig الذي سبب فوات حالة التجاوز وتلوث النسخ الأصلية؛ أُضيف اشتقاق متعدد المصادر من MCC/MNC الفعلي في SubscriptionInfo وIMSI الحقيقي، فحتى الجهاز المزيّف قبل الترقية يستطيع الاستعادة الحقيقية بنقرة واحدة.",
+                        "صُحح ترتيب الاستعادة (مسح ذاكرة CarrierId المزيّفة المحفوظة، استعادة MCC/MNC، إعادة كتابة رمز الدولة، المسح الكامل، استعادة اسم الفتحة) وأُضيف التحقق من قيمة رمز الدولة بعد الاستعادة، ما يلغي تنبيهات النجاح الكاذب."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.4.0",
-                "2026-12-13",
-                "原生 Root",
+                "2.4.1", "2026-12-13",
+                "Auto update", "التحديث التلقائي",
                 Arrays.asList(
-                        "新增原生 Root 模式：兼容 Magisk / KernelSU / APatch，通过独立 UID 0 特权进程直连系统 Telephony 服务，免装 Shizuku、免重启零闪退。",
-                        "新增 Apple HIG「提权引擎与 Root 模式」切换抽屉，支持智能自动 / 原生 Root / Shizuku 免 Root 一键切换与端到端自检。",
-                        "Root 模式支持单次批量 SIM 实时审计与开机零依赖全自动批处理恢复。"
+                        "New 'changelog popup on first launch after update': after each version update, the first app open shows the new-features notes automatically, then stays out of the way.",
+                        "New GitHub auto update check: on launch it detects the latest GitHub Release automatically (API + Web redirect dual channel against rate limits), prompts when a new version appears and offers a direct APK download.",
+                        "New 'Changelog & update check' drawer: check for updates manually anytime, toggle auto-check, and review the full version history."
+                ),
+                Arrays.asList(
+                        "جديد «نافذة سجل التغييرات عند أول تشغيل بعد التحديث»: بعد كل تحديث للإصدار يعرض أول فتح للتطبيق ملاحظات الميزات الجديدة تلقائيًا، ثم لا يزعج بعدها.",
+                        "جديد التحقق التلقائي من تحديثات GitHub: عند التشغيل يكتشف أحدث إصدار على GitHub تلقائيًا (قناة مزدوجة API + إعادة توجيه Web ضد حدود المعدل)، وينبّه عند ظهور إصدار جديد ويعرض تنزيل APK مباشرًا.",
+                        "درج جديد «سجل التغييرات والتحقق من التحديثات»: تحقق يدويًا في أي وقت، بدّل التحقق التلقائي، وراجع سجل الإصدارات الكامل."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.3.0",
-                "2026-12-13",
-                "自动恢复",
+                "2.4.0", "2026-12-13",
+                "Native Root", "Root الأصلي",
                 Arrays.asList(
-                        "新增三通道重启自动恢复引擎（Shizuku Binder 唤醒直连 + 开机/Wi-Fi JobScheduler 补检 + 打开自愈），解决 Android 14–17 重启清空痛点。",
-                        "新增双卡单次批处理恢复与原始 SIM 参数防污染自愈备份。"
+                        "New native Root mode: compatible with Magisk / KernelSU / APatch, connecting directly to system Telephony services through an independent UID 0 privileged process - no Shizuku install, no reboot, zero crashes.",
+                        "New Apple HIG 'Privilege engine & Root mode' switcher drawer with smart auto / native Root / Shizuku no-Root one-tap switching and end-to-end self-check.",
+                        "Root mode supports single-batch live SIM audit and zero-dependency fully automatic batch recovery on boot."
+                ),
+                Arrays.asList(
+                        "وضع Root أصلي جديد: متوافق مع Magisk / KernelSU / APatch، يتصل مباشرة بخدمات الهاتف في النظام عبر عملية مميزة مستقلة UID 0 - دون تثبيت Shizuku ودون إعادة تشغيل ودون أي انهيار.",
+                        "درج تبديل جديد بأسلوب Apple HIG «محرك الصلاحيات ووضع Root» مع تبديل بنقرة واحدة بين التلقائي الذكي / Root الأصلي / Shizuku دون Root وفحص ذاتي من الطرف إلى الطرف.",
+                        "يدعم وضع Root تدقيقًا حيًا للشرائح بدفعة واحدة واستعادة جماعية تلقائية بالكامل دون أي اعتماديات عند الإقلاع."
                 )
         ));
         list.add(new ChangelogEntry(
-                "2.2.0",
-                "2026-12-10",
-                "旗舰重塑",
+                "2.3.0", "2026-12-13",
+                "Auto recovery", "الاسترداد التلقائي",
                 Arrays.asList(
-                        "全面重构为 Apple HIG 液态玻璃质感界面，支持 OriginOS / HyperOS / ColorOS / One UI / HarmonyOS / Pixel 等全系统自动识别适配。",
-                        "采用 INSTR_FLAG_NO_RESTART 免重启提权与 4 层协同无痕掩埋，实机验证覆盖 Android 8–17（API 26–37+）。"
+                        "New three-channel reboot auto-recovery engine (Shizuku Binder wake-up direct connect + boot/Wi-Fi JobScheduler recheck + open-to-heal), solving the Android 14-17 reboot-clears-everything pain point.",
+                        "New dual-SIM single-batch recovery and pollution-proof self-healing backup of original SIM values."
+                ),
+                Arrays.asList(
+                        "محرك استرداد تلقائي جديد بعد إعادة التشغيل بثلاث قنوات (اتصال مباشر بإيقاظ Shizuku Binder + إعادة فحص JobScheduler عند الإقلاع/Wi-Fi + الشفاء عند الفتح)، يحل مشكلة مسح Android 14-17 كل شيء عند إعادة التشغيل.",
+                        "استرداد جديد للشريحتين بدفعة واحدة ونسخ احتياطي ذاتي الشفاء ومقاوم للتلوث لقيم الشريحة الأصلية."
+                )
+        ));
+        list.add(new ChangelogEntry(
+                "2.2.0", "2026-12-10",
+                "Flagship redesign", "إعادة تصميم رائدة",
+                Arrays.asList(
+                        "Rebuilt as an Apple HIG liquid-glass interface with automatic adaptation detection for OriginOS / HyperOS / ColorOS / One UI / HarmonyOS / Pixel and other systems.",
+                        "Uses INSTR_FLAG_NO_RESTART no-reboot privilege elevation and 4-layer coordinated stealth, verified on real devices across Android 8-17 (API 26-37+)."
+                ),
+                Arrays.asList(
+                        "أُعيد بناؤه بواجهة زجاج سائل بأسلوب Apple HIG مع كشف تكيّف تلقائي لأنظمة OriginOS / HyperOS / ColorOS / One UI / HarmonyOS / Pixel وغيرها.",
+                        "يستخدم رفع صلاحيات دون إعادة تشغيل بـ INSTR_FLAG_NO_RESTART وتخفّيًا منسقًا من 4 طبقات، تم التحقق منه على أجهزة حقيقية عبر Android 8-17 (API 26-37+)."
                 )
         ));
         return list;

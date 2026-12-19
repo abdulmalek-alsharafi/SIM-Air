@@ -17,19 +17,21 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import com.simair.app.core.AppMeta;
+import com.simair.app.i18n.L;
 
 /**
- * Apple HIG 风格场景化提示弹窗合集：
- * 1) 网络显示名无法更改弹窗（明确给出解决方法 + 有无对应影响）；
- * 2) 中国广电用户启用深度覆写时的 5G 降级为 4G 提醒弹窗；
- * 3) 未检测到 Shizuku 权限时的 Shevery 仓库引导弹窗。
+ * Apple HIG style contextual notice dialogs:
+ * 1) network display name could not be changed (fixes + impact);
+ * 2) China Broadnet 5G-to-4G downgrade warning for deep override;
+ * 3) Shevery repository guide when no Shizuku permission is detected.
  */
 public final class NoticeDialogs {
 
     private NoticeDialogs() {}
 
     /**
-     * 当更改/应用掩埋后，网络显示名 (getNetworkOperatorName) 未能成功变更时弹出。
+     * Shown when the network display name (getNetworkOperatorName) did not
+     * change after applying masking.
      */
     public static void showNetworkNameUnchangedDialog(
             final Context context,
@@ -50,30 +52,33 @@ public final class NoticeDialogs {
 
         final LinearLayout card = createCard(context, pal);
 
-        // 顶部图标与标题
+        // Top icon and title
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
         FrameLayout badge = AppleIcons.squircleBadge(context, pal.warn, AppleIcons.Kind.WARN_TRIANGLE, 0xFFFFFFFF, 38, 11);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(UiKit.dp(context, 38), UiKit.dp(context, 38));
-        bLp.rightMargin = UiKit.dp(context, 12);
+        bLp.setMarginEnd(UiKit.dp(context, 12));
         header.addView(badge, bLp);
 
         LinearLayout hTexts = new LinearLayout(context);
         hTexts.setOrientation(LinearLayout.VERTICAL);
 
         TextView titleTv = new TextView(context);
-        titleTv.setText("网络显示名未能更改");
+        titleTv.setText(L.t("Network display name unchanged", "لم يتغيّر اسم عرض الشبكة"));
         titleTv.setTextSize(18.5f);
         titleTv.setTypeface(UiKit.boldTypeface(700));
         titleTv.setTextColor(pal.textPrimary);
         hTexts.addView(titleTv);
 
-        String curShow = (currentNetName == null || currentNetName.trim().isEmpty()) ? "原运营商" : currentNetName.trim();
-        String tgtShow = (targetCarrier == null || targetCarrier.trim().isEmpty()) ? "目标运营商" : targetCarrier.trim();
+        String curShow = (currentNetName == null || currentNetName.trim().isEmpty())
+                ? L.t("original carrier", "المشغّل الأصلي") : currentNetName.trim();
+        String tgtShow = (targetCarrier == null || targetCarrier.trim().isEmpty())
+                ? L.t("target carrier", "المشغّل المستهدف") : targetCarrier.trim();
         TextView subTv = new TextView(context);
-        subTv.setText("当前仍显示「" + curShow + "」 · 目标「" + tgtShow + "」");
+        subTv.setText(L.f("Still showing \u201c%1$s\u201d \u00b7 target \u201c%2$s\u201d",
+                "ما زال يعرض «%1$s» \u00b7 الهدف «%2$s»", curShow, tgtShow));
         subTv.setTextSize(12f);
         subTv.setTextColor(pal.warn);
         subTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -85,11 +90,12 @@ public final class NoticeDialogs {
         header.addView(hTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         card.addView(header);
 
-        // 原因简述
+        // Reason summary
         TextView reasonTv = new TextView(context);
-        String reason = "部分定制系统（HyperOS / ColorOS / OriginOS / HarmonyOS 等）或基带驱动会直接展示物理蜂窝基站下发的 PLMN/NITZ 名称，绕过 CarrierConfig 或拒绝品牌层覆写。";
+        String reason = L.t("Some custom systems (HyperOS / ColorOS / OriginOS / HarmonyOS, etc.) or modem drivers display the PLMN/NITZ name broadcast by the physical cell tower directly, bypassing CarrierConfig or rejecting the brand-layer override.",
+                "بعض الأنظمة المعدّلة (HyperOS / ColorOS / OriginOS / HarmonyOS وغيرها) أو برامج المودم تعرض اسم PLMN/NITZ الذي يبثّه برج الخلية الفعلي مباشرة، متجاوزة CarrierConfig أو رافضة تجاوز طبقة العلامة.");
         if (brandOverrideErr != null && !brandOverrideErr.trim().isEmpty()) {
-            reason += "\n系统反馈：" + brandOverrideErr.trim();
+            reason += L.f("\nSystem feedback: %1$s", "\nردّ النظام: %1$s", brandOverrideErr.trim());
         }
         reasonTv.setText(reason);
         reasonTv.setTextSize(12.2f);
@@ -100,38 +106,56 @@ public final class NoticeDialogs {
         rLp.topMargin = UiKit.dp(context, 12);
         card.addView(reasonTv, rLp);
 
-        // 中部可滚动内容区（模块 1：解决方法 + 模块 2：有没有对应的影响）
+        // Scrollable middle area (fixes + impact)
         ScrollView sv = new ScrollView(context);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
 
-        // 区块 1：解决方法
+        // Section 1: fixes
         LinearLayout fixBox = createSectionBox(context, pal, pal.surfaceAlt, 0);
-        fixBox.addView(makeBlockHeader(context, pal, "解决方法", pal.accentText, pal.accentSoft, "可依次尝试"));
-        addNumberedPoint(context, pal, fixBox, "1", "开关飞行模式 3～5 秒",
-                "强制基带与系统运营商显示解析器重新加载，部分机型恢复信号后即可同步为目标名称。", pal.accentText, pal.accentSoft);
-        addNumberedPoint(context, pal, fixBox, "2", "启用「深度无痕模式」并重新应用",
-                "同步覆写 SIM 底层 MCC/MNC 与 CarrierId，部分系统仅在底层编码一致时才放行显示名覆写。", pal.accentText, pal.accentSoft);
-        addNumberedPoint(context, pal, fixBox, "3", "开启「飞行模式 + Wi-Fi」彻底清零",
-                "断开物理蜂窝塔广播，网络显示名与基站国家码将瞬间清空，达到最高隐蔽度。", pal.accentText, pal.accentSoft);
-        addNumberedPoint(context, pal, fixBox, "4", "已 Root 设备切换「原生 Root 模式」",
-                "UID 0 直连比 Shizuku 拥有更高的 Telephony 接口权限，部分机型在 Root 下可成功写入品牌层。", pal.accentText, pal.accentSoft);
+        fixBox.addView(makeBlockHeader(context, pal, L.t("How to fix it", "الحل"), pal.accentText, pal.accentSoft,
+                L.t("Try in order", "جرّب بالترتيب")));
+        addNumberedPoint(context, pal, fixBox, "1",
+                L.t("Toggle airplane mode for 3\u20135 seconds", "فعّل وضع الطيران ثم أوقفه بعد 3\u20135 ثوانٍ"),
+                L.t("Forces the modem and the system carrier-display parser to reload; on some models the name syncs to the target as soon as signal returns.",
+                        "يجبر المودم ومحلّل عرض المشغّل في النظام على إعادة التحميل؛ وفي بعض الطرازات يتزامن الاسم مع الهدف فور عودة الإشارة."),
+                pal.accentText, pal.accentSoft);
+        addNumberedPoint(context, pal, fixBox, "2",
+                L.t("Enable Deep Stealth Mode and re-apply", "فعّل «وضع الإخفاء العميق» وأعد التطبيق"),
+                L.t("Also overrides the SIM-level MCC/MNC and CarrierId; some systems only allow the display-name override when the underlying codes match.",
+                        "يتجاوز أيضاً MCC/MNC وCarrierId على مستوى الشريحة؛ وبعض الأنظمة لا تسمح بتجاوز اسم العرض إلا عند تطابق الرموز الأساسية."),
+                pal.accentText, pal.accentSoft);
+        addNumberedPoint(context, pal, fixBox, "3",
+                L.t("Use Airplane mode + Wi-Fi to clear it fully", "استخدم «وضع الطيران + Wi-Fi» للمسح الكامل"),
+                L.t("Disconnects the physical cell-tower broadcast, instantly clearing the network display name and tower country code for maximum stealth.",
+                        "يفصل بث برج الخلية الفعلي، فيُمسح اسم عرض الشبكة ورمز دولة البرج فوراً لأقصى قدر من الإخفاء."),
+                pal.accentText, pal.accentSoft);
+        addNumberedPoint(context, pal, fixBox, "4",
+                L.t("On rooted devices, switch to Native Root mode", "في الأجهزة ذات Root، بدّل إلى «وضع Root الأصلي»"),
+                L.t("A direct UID 0 connection has higher Telephony interface privileges than Shizuku; on some models the brand layer can be written successfully under Root.",
+                        "الاتصال المباشر بصفة UID 0 يتمتع بصلاحيات واجهة Telephony أعلى من Shizuku؛ وفي بعض الطرازات يمكن كتابة طبقة العلامة بنجاح مع Root."),
+                pal.accentText, pal.accentSoft);
         content.addView(fixBox);
 
-        // 区块 2：有没有对应的影响
+        // Section 2: impact
         LinearLayout impactBox = createSectionBox(context, pal,
                 UiKit.withAlpha(pal.ok, pal.dark ? 0x1A : 0x10),
                 UiKit.withAlpha(pal.ok, pal.dark ? 0x45 : 0x2A));
         LinearLayout.LayoutParams impLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         impLp.topMargin = UiKit.dp(context, 10);
-        impactBox.addView(makeBlockHeader(context, pal, "有没有对应的影响？", pal.ok, pal.okSoft, "核心功能不受影响"));
+        impactBox.addView(makeBlockHeader(context, pal, L.t("Does it matter?", "هل لذلك تأثير؟"), pal.ok, pal.okSoft,
+                L.t("Core features unaffected", "المزايا الأساسية لا تتأثر")));
 
-        addBulletPoint(context, pal, impactBox, pal.ok, "对绝大多数应用（95%+）无实质影响",
-                "TikTok、ChatGPT、Gemini、Claude、Play 商店等海外应用判定地区时，主要读取「SIM 国家码」「MCC/MNC」「SIM 运营商名」与「Carrier ID」。只要雷达卡片上这些核心项已变绿，即可正常使用。");
-        addBulletPoint(context, pal, impactBox, pal.warn, "仅存在以下轻微情况",
-                "手机状态栏 / 锁屏界面可能仍显示原运营商名称；极少数会额外校验网络显示名（getNetworkOperatorName）的严格风控应用，建议配合「飞行模式 + Wi-Fi」使用即可完全规避。");
+        addBulletPoint(context, pal, impactBox, pal.ok,
+                L.t("No real impact on the vast majority of apps (95%+)", "لا تأثير حقيقي على الغالبية العظمى من التطبيقات (95%+)"),
+                L.t("Apps such as TikTok, ChatGPT, Gemini, Claude and the Play Store mainly read the SIM country code, MCC/MNC, SIM carrier name and Carrier ID to judge region. As long as those core items are green on the radar card, everything works normally.",
+                        "تطبيقات مثل TikTok وChatGPT وGemini وClaude ومتجر Play تقرأ أساساً رمز دولة الشريحة وMCC/MNC واسم مشغّل الشريحة وCarrier ID لتحديد المنطقة. وما دامت هذه العناصر الأساسية خضراء في بطاقة الرادار، فكل شيء يعمل طبيعياً."));
+        addBulletPoint(context, pal, impactBox, pal.warn,
+                L.t("Only these minor cases", "فقط هذه الحالات البسيطة"),
+                L.t("The status bar / lock screen may still show the original carrier name; for the very few strict risk-control apps that also check the network display name (getNetworkOperatorName), use Airplane mode + Wi-Fi to avoid it completely.",
+                        "قد يظل شريط الحالة / شاشة القفل يعرض اسم المشغّل الأصلي؛ وللعدد القليل جداً من تطبيقات التحكم الصارم بالمخاطر التي تتحقق أيضاً من اسم عرض الشبكة (getNetworkOperatorName)، استخدم وضع الطيران + Wi-Fi لتجنّب ذلك تماماً."));
         content.addView(impactBox, impLp);
 
         sv.addView(content);
@@ -143,12 +167,12 @@ public final class NoticeDialogs {
         card.addView(sv, svLp);
         clampScrollHeight(sv, maxScrollH);
 
-        // 底部按钮行
+        // Bottom button row
         LinearLayout btnRow = new LinearLayout(context);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
         if (!deepModeEnabled && onEnableDeepAndRetry != null) {
-            TextView retryBtn = makeActionButton(context, pal, "开启深度并重试", pal.accentText,
+            TextView retryBtn = makeActionButton(context, pal, L.t("Enable deep & retry", "تفعيل العميق وإعادة المحاولة"), pal.accentText,
                     UiKit.rippleRoundRect(context, pal.accentSoft, pal.ripple, 16, 0, 0));
             retryBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -159,11 +183,11 @@ public final class NoticeDialogs {
                 }
             });
             LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            rtLp.rightMargin = UiKit.dp(context, 10);
+            rtLp.setMarginEnd(UiKit.dp(context, 10));
             btnRow.addView(retryBtn, rtLp);
         }
 
-        TextView okBtn = makeActionButton(context, pal, "我知道了", 0xFFFFFFFF,
+        TextView okBtn = makeActionButton(context, pal, L.t("Got it", "فهمت"), 0xFFFFFFFF,
                 UiKit.primaryGradientPill(context, pal));
         okBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -179,7 +203,8 @@ public final class NoticeDialogs {
     }
 
     /**
-     * 中国广电用户启用「深度无痕模式」或以深度模式应用时的 5G 降级为 4G 提醒弹窗。
+     * Warning shown to China Broadnet users when Deep Stealth Mode would
+     * downgrade 5G to 4G.
      */
     public static void showBroadnet5gWarningDialog(
             final Context context,
@@ -204,21 +229,22 @@ public final class NoticeDialogs {
 
         FrameLayout badge = AppleIcons.squircleBadge(context, pal.warn, AppleIcons.Kind.SIGNAL, 0xFFFFFFFF, 38, 11);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(UiKit.dp(context, 38), UiKit.dp(context, 38));
-        bLp.rightMargin = UiKit.dp(context, 12);
+        bLp.setMarginEnd(UiKit.dp(context, 12));
         header.addView(badge, bLp);
 
         LinearLayout hTexts = new LinearLayout(context);
         hTexts.setOrientation(LinearLayout.VERTICAL);
 
         TextView titleTv = new TextView(context);
-        titleTv.setText("广电卡深度覆写提醒");
+        titleTv.setText(L.t("Broadnet deep-override warning", "تنبيه التجاوز العميق لشريحة Broadnet"));
         titleTv.setTextSize(18.5f);
         titleTv.setTypeface(UiKit.boldTypeface(700));
         titleTv.setTextColor(pal.textPrimary);
         hTexts.addView(titleTv);
 
         TextView pill = new TextView(context);
-        pill.setText("中国广电 (46015) · 5G 将降级为 4G");
+        pill.setText(L.t("China Broadnet (46015) \u00b7 5G will drop to 4G",
+                "China Broadnet (46015) \u00b7 سينخفض 5G إلى 4G"));
         pill.setTextSize(11.5f);
         pill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         pill.setTextColor(pal.warn);
@@ -230,7 +256,7 @@ public final class NoticeDialogs {
         header.addView(hTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         card.addView(header);
 
-        // 核心警示框
+        // Core warning box
         LinearLayout warnBox = createSectionBox(context, pal,
                 UiKit.withAlpha(pal.warn, pal.dark ? 0x22 : 0x14),
                 UiKit.withAlpha(pal.warn, pal.dark ? 0x55 : 0x36));
@@ -239,7 +265,8 @@ public final class NoticeDialogs {
         wbLp.topMargin = UiKit.dp(context, 14);
 
         TextView warnText = new TextView(context);
-        warnText.setText("检测到当前为中国广电 SIM 卡。启用「深度无痕模式」同步覆写底层 MCC/MNC 与 CarrierId 后，中国广电的 5G 网络将会降级为 4G。");
+        warnText.setText(L.t("A China Broadnet SIM was detected. After Deep Stealth Mode overrides the underlying MCC/MNC and CarrierId, China Broadnet 5G will be downgraded to 4G.",
+                "تم اكتشاف شريحة China Broadnet. بعد أن يتجاوز وضع الإخفاء العميق MCC/MNC وCarrierId الأساسيين، سينخفض 5G لدى China Broadnet إلى 4G."));
         warnText.setTextSize(13.2f);
         warnText.setLineSpacing(UiKit.dp(context, 3), 1f);
         warnText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -247,25 +274,30 @@ public final class NoticeDialogs {
         warnBox.addView(warnText);
         card.addView(warnBox, wbLp);
 
-        // 补充说明与恢复方案
+        // Details and recovery options
         LinearLayout detailBox = createSectionBox(context, pal, pal.surfaceAlt, 0);
         LinearLayout.LayoutParams dbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dbLp.topMargin = UiKit.dp(context, 10);
         dbLp.bottomMargin = UiKit.dp(context, 16);
 
-        addBulletPoint(context, pal, detailBox, pal.ok, "通话与 4G 流量正常",
-                "仅 5G 降为 4G，日常语音通话、短信与 4G 移动数据不受影响。");
-        addBulletPoint(context, pal, detailBox, pal.accentText, "如何保留或恢复广电 5G",
-                "若希望保持广电 5G，可改用「兼容模式」（关闭深度覆写，保留原 MCC/MNC）；使用深度模式后，点击底部「还原」即可恢复 5G。");
+        addBulletPoint(context, pal, detailBox, pal.ok,
+                L.t("Calls and 4G data stay normal", "المكالمات وبيانات 4G تبقى طبيعية"),
+                L.t("Only 5G drops to 4G; everyday voice calls, SMS and 4G mobile data are unaffected.",
+                        "ينخفض 5G فقط إلى 4G؛ والمكالمات الصوتية اليومية والرسائل وبيانات 4G لا تتأثر."));
+        addBulletPoint(context, pal, detailBox, pal.accentText,
+                L.t("Keeping or restoring Broadnet 5G", "الحفاظ على 5G لدى Broadnet أو استعادته"),
+                L.t("To keep Broadnet 5G, use Compatibility Mode instead (deep override off, original MCC/MNC kept); after using deep mode, tap Restore at the bottom to get 5G back.",
+                        "للحفاظ على 5G لدى Broadnet، استخدم «وضع التوافق» بدلاً من ذلك (إيقاف التجاوز العميق والإبقاء على MCC/MNC الأصليين)؛ وبعد استخدام الوضع العميق، اضغط «الاستعادة» في الأسفل لاسترجاع 5G."));
         card.addView(detailBox, dbLp);
 
-        // 底部双按钮
+        // Bottom dual buttons
         LinearLayout btnRow = new LinearLayout(context);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
         TextView compatBtn = makeActionButton(context, pal,
-                fromApply ? "改用兼容模式" : "保持兼容模式",
+                fromApply ? L.t("Use Compatibility Mode", "استخدام وضع التوافق")
+                        : L.t("Stay in Compatibility Mode", "البقاء في وضع التوافق"),
                 pal.accentText,
                 UiKit.rippleRoundRect(context, pal.accentSoft, pal.ripple, 16, 0, 0));
         final boolean[] decided = {false};
@@ -279,11 +311,12 @@ public final class NoticeDialogs {
             }
         });
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        cLp.rightMargin = UiKit.dp(context, 10);
+        cLp.setMarginEnd(UiKit.dp(context, 10));
         btnRow.addView(compatBtn, cLp);
 
         TextView deepBtn = makeActionButton(context, pal,
-                fromApply ? "继续深度覆写" : "仍要启用",
+                fromApply ? L.t("Continue deep override", "متابعة التجاوز العميق")
+                        : L.t("Enable anyway", "التفعيل على أي حال"),
                 0xFFFFFFFF,
                 UiKit.rippleRoundRect(context, pal.warn, 0x33FFFFFF, 16, 0, 0));
         deepBtn.setOnClickListener(new View.OnClickListener() {
@@ -311,7 +344,7 @@ public final class NoticeDialogs {
     }
 
     /**
-     * 未检测到 Shizuku 权限时，引导前往 Shevery 仓库的弹窗。
+     * Guide to the Shevery repository when no Shizuku permission is detected.
      */
     public static void showShizukuMissingDialog(
             final Context context,
@@ -337,21 +370,22 @@ public final class NoticeDialogs {
 
         FrameLayout badge = AppleIcons.squircleBadge(context, 0xFF5856D6, AppleIcons.Kind.REPO_LINK, 0xFFFFFFFF, 38, 11);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(UiKit.dp(context, 38), UiKit.dp(context, 38));
-        bLp.rightMargin = UiKit.dp(context, 12);
+        bLp.setMarginEnd(UiKit.dp(context, 12));
         header.addView(badge, bLp);
 
         LinearLayout hTexts = new LinearLayout(context);
         hTexts.setOrientation(LinearLayout.VERTICAL);
 
         TextView titleTv = new TextView(context);
-        titleTv.setText("未检测到 Shizuku 权限");
+        titleTv.setText(L.t("No Shizuku permission detected", "لم يتم اكتشاف إذن Shizuku"));
         titleTv.setTextSize(18.5f);
         titleTv.setTypeface(UiKit.boldTypeface(700));
         titleTv.setTextColor(pal.textPrimary);
         hTexts.addView(titleTv);
 
         TextView subTv = new TextView(context);
-        subTv.setText("可使用 Shevery（Shizuku 增强替代）免 Root 运行");
+        subTv.setText(L.t("Use Shevery (an enhanced Shizuku alternative) to run without Root",
+                "استخدم Shevery (بديل Shizuku المحسّن) للتشغيل بلا Root"));
         subTv.setTextSize(12f);
         subTv.setTextColor(pal.textSecondary);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
@@ -369,7 +403,7 @@ public final class NoticeDialogs {
         rbLp.bottomMargin = UiKit.dp(context, 14);
 
         TextView repoTitle = new TextView(context);
-        repoTitle.setText("Shevery 开源仓库（GitHub）");
+        repoTitle.setText(L.t("Shevery open-source repository (GitHub)", "مستودع Shevery مفتوح المصدر (GitHub)"));
         repoTitle.setTextSize(13f);
         repoTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         repoTitle.setTextColor(pal.textPrimary);
@@ -387,7 +421,8 @@ public final class NoticeDialogs {
         repoBox.addView(repoUrl, uLp);
 
         TextView repoDesc = new TextView(context);
-        repoDesc.setText("Shevery 完整兼容 Shizuku 协议并深度适配 Android 16/17 无线调试，安装启动后授权 SIM Air 即可无痕修改 SIM。");
+        repoDesc.setText(L.t("Shevery is fully compatible with the Shizuku protocol and deeply adapted to Android 16/17 wireless debugging. Install and start it, grant SIM Air permission, and you can modify the SIM without a trace.",
+                "يتوافق Shevery تماماً مع بروتوكول Shizuku ومتكيّف بعمق مع التصحيح اللاسلكي في Android 16/17. ثبّته وشغّله وامنح SIM Air الإذن لتعديل الشريحة دون أثر."));
         repoDesc.setTextSize(12f);
         repoDesc.setLineSpacing(UiKit.dp(context, 2.5f), 1f);
         repoDesc.setTextColor(pal.textSecondary);
@@ -397,8 +432,8 @@ public final class NoticeDialogs {
         repoBox.addView(repoDesc, dLp);
         card.addView(repoBox, rbLp);
 
-        // 主按钮：打开 Shevery 仓库
-        TextView openBtn = makeActionButton(context, pal, "前往 Shevery GitHub 仓库", 0xFFFFFFFF,
+        // Primary button: open the Shevery repository
+        TextView openBtn = makeActionButton(context, pal, L.t("Open the Shevery GitHub repository", "فتح مستودع Shevery على GitHub"), 0xFFFFFFFF,
                 UiKit.primaryGradientPill(context, pal));
         openBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -413,11 +448,11 @@ public final class NoticeDialogs {
         oLp.bottomMargin = UiKit.dp(context, 9);
         card.addView(openBtn, oLp);
 
-        // 次级按钮行：复制链接 + （改用 Root / 关闭）
+        // Secondary row: copy link + (switch to Root / close)
         LinearLayout subRow = new LinearLayout(context);
         subRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView copyBtn = makeActionButton(context, pal, "复制仓库链接", pal.textPrimary,
+        TextView copyBtn = makeActionButton(context, pal, L.t("Copy repository link", "نسخ رابط المستودع"), pal.textPrimary,
                 UiKit.rippleRoundRect(context, pal.surfaceAlt, pal.ripple, 14, 0, 0));
         copyBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -428,11 +463,11 @@ public final class NoticeDialogs {
             }
         });
         LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        cpLp.rightMargin = UiKit.dp(context, 8);
+        cpLp.setMarginEnd(UiKit.dp(context, 8));
         subRow.addView(copyBtn, cpLp);
 
         if (hasRootEnv && onSwitchRoot != null) {
-            TextView rootBtn = makeActionButton(context, pal, "改用原生 Root", pal.ok,
+            TextView rootBtn = makeActionButton(context, pal, L.t("Use native Root instead", "استخدام Root الأصلي بدلاً من ذلك"), pal.ok,
                     UiKit.rippleRoundRect(context, pal.okSoft, pal.ripple, 14, 0, 0));
             rootBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -444,7 +479,7 @@ public final class NoticeDialogs {
             });
             subRow.addView(rootBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         } else {
-            TextView closeBtn = makeActionButton(context, pal, "稍后再说", pal.textSecondary,
+            TextView closeBtn = makeActionButton(context, pal, L.t("Later", "لاحقاً"), pal.textSecondary,
                     UiKit.rippleRoundRect(context, pal.surfaceAlt, pal.ripple, 14, 0, 0));
             closeBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -458,7 +493,7 @@ public final class NoticeDialogs {
     }
 
     // =========================================================================
-    //  内部通用苹果风组件辅助
+    //  Internal Apple-style component helpers
     // =========================================================================
 
     private static View createScrim(Context ctx, UiKit.Palette pal) {
@@ -538,7 +573,7 @@ public final class NoticeDialogs {
         nTv.setTextColor(numColor);
         nTv.setBackground(UiKit.roundRect(ctx, numBg, 999, 0, 0));
         LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(UiKit.dp(ctx, 19), UiKit.dp(ctx, 19));
-        nLp.rightMargin = UiKit.dp(ctx, 9);
+        nLp.setMarginEnd(UiKit.dp(ctx, 9));
         nLp.topMargin = UiKit.dp(ctx, 1);
         row.addView(nTv, nLp);
 
@@ -582,7 +617,7 @@ public final class NoticeDialogs {
         View dot = new View(ctx);
         dot.setBackground(UiKit.circle(dotColor));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(UiKit.dp(ctx, 6.5f), UiKit.dp(ctx, 6.5f));
-        dLp.rightMargin = UiKit.dp(ctx, 9);
+        dLp.setMarginEnd(UiKit.dp(ctx, 9));
         dLp.topMargin = UiKit.dp(ctx, 6);
         row.addView(dot, dLp);
 
@@ -642,6 +677,7 @@ public final class NoticeDialogs {
     private static void presentCenteredDialog(
             Context ctx, final Dialog dialog, FrameLayout root, View scrim, LinearLayout card, int maxWidthDp
     ) {
+        L.applyDirection(root);
         int maxW = Math.min(UiKit.dp(ctx, maxWidthDp),
                 ctx.getResources().getDisplayMetrics().widthPixels - UiKit.dp(ctx, 32));
         root.addView(card, new FrameLayout.LayoutParams(maxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));

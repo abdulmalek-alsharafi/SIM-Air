@@ -1,15 +1,17 @@
 package com.simair.app.model;
 
+import com.simair.app.i18n.L;
 import java.util.Locale;
 
 /**
- * 单张 SIM 卡的完整实时审计快照（同时包含 CarrierConfig 覆盖态与系统实际返回给第三方 App 的 8 项信号）。
+ * Complete live audit snapshot of one SIM: the CarrierConfig override state
+ * plus the signals the system actually returns to third-party apps.
  */
 public final class SimAuditInfo {
     public final int slotIndex;         // 0-based (0 = SIM 1, 1 = SIM 2)
     public final int subId;
 
-    // 第三方应用可直接通过标准 TelephonyManager / SubscriptionManager 读取的字段
+    // Fields third-party apps can read via standard TelephonyManager / SubscriptionManager
     public final String simCountryIso;      // getSimCountryIso()
     public final String simOperator;        // getSimOperator() -> MCC+MNC, e.g. 46001 / 44010
     public final String simOperatorName;    // getSimOperatorName()
@@ -22,7 +24,7 @@ public final class SimAuditInfo {
     public final String subDisplayName;     // SubscriptionInfo.getDisplayName()
     public final String subCarrierName;     // SubscriptionInfo.getCarrierName()
 
-    // 当前 CarrierConfig 覆盖状态
+    // Current CarrierConfig override state
     public final String overrideIso;
     public final String overrideCarrier;
     public final boolean overridePlmn;
@@ -81,7 +83,7 @@ public final class SimAuditInfo {
         return !overrideIso.isEmpty() || !overrideCarrier.isEmpty();
     }
 
-    /** 是否仍暴露中国大陆 SIM 特征 */
+    /** Whether mainland-China SIM traits are still exposed. */
     public static boolean isCnMccMnc(String op) {
         return op != null && op.startsWith("460");
     }
@@ -95,12 +97,12 @@ public final class SimAuditInfo {
         String low = name.toLowerCase(Locale.ROOT);
         return low.contains("china") || low.contains("cmcc") || low.contains("cucc") || low.contains("ctcc")
                 || low.contains("broadnet") || low.equals("cbn")
-                || name.contains("中国") || name.contains("中國") || name.contains("移动") || name.contains("移動")
-                || name.contains("联通") || name.contains("聯通") || name.contains("电信") || name.contains("電信")
-                || name.contains("广电") || name.contains("廣電");
+                || name.contains("\u4e2d\u56fd") || name.contains("\u4e2d\u570b") || name.contains("\u79fb\u52a8") || name.contains("\u79fb\u52d5")
+                || name.contains("\u8054\u901a") || name.contains("\u806f\u901a") || name.contains("\u7535\u4fe1") || name.contains("\u96fb\u4fe1")
+                || name.contains("\u5e7f\u7535") || name.contains("\u5ee3\u96fb");
     }
 
-    /** 是否为中国广电 SIM / 基站（MCC+MNC 46015 或运营商名含广电 / Broadnet / CBN） */
+    /** Whether this is a China Broadnet SIM / cell (MCC+MNC 46015, or a Broadnet / CBN carrier name). */
     public static boolean isBroadnetMccMnc(String op) {
         if (op == null) return false;
         String s = op.trim();
@@ -110,7 +112,7 @@ public final class SimAuditInfo {
     public static boolean isBroadnetName(String name) {
         if (name == null || name.isEmpty()) return false;
         String low = name.toLowerCase(Locale.ROOT);
-        return name.contains("广电") || name.contains("廣電")
+        return name.contains("\u5e7f\u7535") || name.contains("\u5ee3\u96fb")
                 || low.contains("broadnet")
                 || low.equals("cbn")
                 || low.contains("cbn ")
@@ -129,13 +131,13 @@ public final class SimAuditInfo {
     }
 
     /**
-     * 计算 SIM 级隐蔽完整度 (0-6)：
-     * 1. simCountryIso 非 cn 且非空
-     * 2. simOperator (MCC+MNC) 非 460xx 且非空
-     * 3. simOperatorName 非国内运营商名
-     * 4. simCarrierIdName 非国内运营商名
-     * 5. networkOperatorName / subDisplayName 非国内运营商名
-     * 6. 非漫游状态 (!isNetworkRoaming)
+     * SIM-level stealth completeness score (0-6):
+     * 1. simCountryIso non-empty and not cn
+     * 2. simOperator (MCC+MNC) non-empty and not 460xx
+     * 3. simOperatorName is not a domestic (CN) carrier name
+     * 4. simCarrierIdName is not a domestic (CN) carrier name
+     * 5. networkOperatorName / subDisplayName are not domestic (CN) carrier names
+     * 6. not roaming (!isNetworkRoaming)
      */
     public int getSimStealthScore() {
         if (simCountryIso.isEmpty() && simOperator.isEmpty() && simOperatorName.isEmpty() && simCarrierId < 0) {
@@ -162,7 +164,29 @@ public final class SimAuditInfo {
         if (!simOperatorName.isEmpty()) return simOperatorName;
         if (!networkOperatorName.isEmpty()) return networkOperatorName;
         if (!subDisplayName.isEmpty()) return subDisplayName;
-        return "SIM " + getSlotNumber();
+        return L.f("SIM %1$d", "الشريحة %1$d", getSlotNumber());
+    }
+
+    /** Localized stealth verdict for the 0-6 audit score. */
+    public String getStealthVerdict() {
+        int score = getSimStealthScore();
+        if (score >= 6) return L.t("Fully hidden", "مخفية بالكامل");
+        if (score >= 4) return L.t("Mostly hidden", "مخفية في الغالب");
+        if (score >= 1) return L.t("Partly exposed", "مكشوفة جزئيًا");
+        return L.t("Not hidden", "غير مخفية");
+    }
+
+    /** Localized audit score label; digits stay Western/LTR. */
+    public String getStealthScoreLabel() {
+        return L.f("Stealth audit: %1$d/6 - %2$s", "فحص التخفّي: %1$d/6 - %2$s",
+                getSimStealthScore(), getStealthVerdict());
+    }
+
+    /** Localized roaming-state label for audit displays. */
+    public String getRoamingLabel() {
+        return isNetworkRoaming
+                ? L.t("Roaming", "تجوال")
+                : L.t("Not roaming", "بدون تجوال");
     }
 
     public String toAuditLine() {

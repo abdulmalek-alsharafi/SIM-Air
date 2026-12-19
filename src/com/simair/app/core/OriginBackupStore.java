@@ -3,6 +3,7 @@ package com.simair.app.core;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.UserManager;
+import com.simair.app.i18n.L;
 import com.simair.app.model.SimAuditInfo;
 import com.simair.app.priv.PrivMode;
 import java.util.ArrayList;
@@ -12,10 +13,15 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 持久化保存：
- * 1) 每张 SIM 卡首次掩埋前的真实原始信息（用于 100% 无损还原，并自动修复旧版被伪装态污染的备份）；
- * 2) 每张 SIM 卡当前已启用的掩埋目标配置（供重启 / Shizuku 重连自动静默恢复）；
- * 3) 用户偏好设置（深度模式、重启自动恢复开关、UI 风格模式）。
+ * Persistent storage for:
+ * 1) each SIM's real original values from before its first stealth apply
+ *    (for a lossless restore; polluted legacy backups are auto-repaired);
+ * 2) each SIM's currently enabled stealth target profile (for silent
+ *    auto-restore after reboot / Shizuku reconnect);
+ * 3) user preferences (deep mode, auto-restore switch, UI style mode).
+ *
+ * Preference keys and stored values are a compatibility format: they are
+ * never localized. Only log/display strings go through L.t(...).
  */
 public final class OriginBackupStore {
     private static final String PREF = "simair_stealth_store";
@@ -23,8 +29,8 @@ public final class OriginBackupStore {
     public static final class OriginSnapshot {
         public final String origSimOp;          // e.g. "46001"
         public final String origSimIso;         // e.g. "cn"
-        public final String origSimName;        // e.g. "小米移动" / "中国联通"
-        public final String origDisplayName;    // e.g. "小米移动" / "主卡"
+        public final String origSimName;        // original carrier name as reported by the system
+        public final String origDisplayName;    // original slot display name (may be user-customized)
         public final String origSubCarrier;     // SubscriptionInfo.getCarrierName()
         public final String origNetName;        // TelephonyManager.getNetworkOperatorName()
         public final String origCarrierIdName;  // TelephonyManager.getSimCarrierIdName()
@@ -55,7 +61,7 @@ public final class OriginBackupStore {
             this.origCarrierIdName = origCarrierIdName == null ? "" : origCarrierIdName.trim();
         }
 
-        /** 返回进入应用时记录下的最准确原始运营商/卡槽名称（优先保留非四大运营商 / MVNO / 自定义卡名） */
+        /** Most accurate original carrier/slot name recorded on entry (prefers non-big-four / MVNO / custom names). */
         public String getBestOriginalName() {
             String[] priority = {origDisplayName, origSubCarrier, origSimName, origNetName, origCarrierIdName};
             for (String s : priority) {
@@ -104,12 +110,13 @@ public final class OriginBackupStore {
 
         public String shortLabel() {
             int slotNum = slotIndex >= 0 ? (slotIndex + 1) : 1;
-            return "SIM" + slotNum + "(" + iso + ")";
+            return L.f("SIM%1$d (%2$s)", "الشريحة %1$d (%2$s)", slotNum, iso);
         }
 
         public String fullLabel() {
             int slotNum = slotIndex >= 0 ? (slotIndex + 1) : 1;
-            return "SIM" + slotNum + " " + iso + (carrier.isEmpty() ? "" : (" · " + carrier));
+            String base = L.f("SIM%1$d %2$s", "الشريحة %1$d %2$s", slotNum, iso);
+            return carrier.isEmpty() ? base : (base + " · " + carrier);
         }
     }
 
@@ -130,13 +137,15 @@ public final class OriginBackupStore {
     }
 
     /**
-     * 仅在该 subId 未处于伪装覆盖态时记录真实原始值；
-     * 若旧版本曾在伪装态下误将伪装 MCC/MNC 当成原始值保存，则在检测到真实回退态（如重启后）时自动修正。
+     * Records the real original values only while this subId is not under a
+     * stealth override. If an old version saved spoofed MCC/MNC as the
+     * original, it is auto-corrected once the real state is seen again
+     * (e.g. after a reboot).
      */
     public static void backupIfAbsent(Context ctx, SimAuditInfo info) {
         if (ctx == null || info == null || info.subId <= 0 || !isStorageUnlocked(ctx)) return;
         if (info.hasOverride()) {
-            // 当前已有 CarrierConfig 覆写，不写入原始快照以免污染
+            // A CarrierConfig override is active: do not write the origin snapshot (pollution)
             return;
         }
 
@@ -164,7 +173,8 @@ public final class OriginBackupStore {
         String infoIso = info.simCountryIso != null ? info.simCountryIso.trim().toLowerCase(Locale.ROOT) : "";
         String mccDerivedIso = SimOriginResolver.mccToIso(infoOp);
 
-        // 防止旧版还原残留（simCountryIso 卡在伪装国码而 overrideIso 已空）污染原始备份
+        // Guard against legacy restore residue (simCountryIso stuck on the spoofed
+        // country code while overrideIso is already empty) polluting the backup
         boolean infoOpLooksSpoofed = !lastMcc.isEmpty() && infoOp.equals(lastMcc)
                 && !info.networkOperator.isEmpty() && !infoOp.equals(info.networkOperator);
         boolean infoIsoLooksSpoofed = (!lastIso.isEmpty() && infoIso.equalsIgnoreCase(lastIso)
@@ -231,8 +241,10 @@ public final class OriginBackupStore {
             }
         }
 
-        // 记录进入应用时的真实原始名称（非四大运营商/虚拟运营商/自定义卡槽名全维度留存）
-        // 若此前在未授权阶段只记录了通用英文名（如 China Unicom），一旦读到更准确的原生卡名/非通用名自动升级保留
+        // Record the real original names seen on entry (non-big-four / MVNO /
+        // custom slot names kept in full). If only a generic English name
+        // (e.g. China Unicom) was recorded before permission was granted,
+        // upgrade it once a more accurate native name is readable.
         boolean shouldUpgradeGenericName = !curOrigName.isEmpty()
                 && SimOriginResolver.isGenericEnglishCarrierName(curOrigName)
                 && !info.simOperatorName.isEmpty()
@@ -315,7 +327,9 @@ public final class OriginBackupStore {
 
         if (changed) {
             ed.apply();
-            LogStore.info((opPolluted || isoPolluted || namePolluted || dispPolluted ? "已自动修正 SIM 原始参数 sub=" : "已备份 SIM 原始参数 sub=")
+            LogStore.info(((opPolluted || isoPolluted || namePolluted || dispPolluted)
+                    ? L.t("Auto-corrected original SIM values, sub=", "تم تصحيح قيم الشريحة الأصلية تلقائيًا، sub=")
+                    : L.t("Backed up original SIM values, sub=", "تم حفظ نسخة من قيم الشريحة الأصلية، sub="))
                     + info.subId
                     + " op=" + infoOp
                     + " iso=" + candidateIso
@@ -327,9 +341,11 @@ public final class OriginBackupStore {
     }
 
     /**
-     * 在一次完整的「还原」执行成功且实值核验通过后调用：
-     * 锁定真实物理 MCC/MNC 与国家码；对名称字段采取保护策略：
-     * 若已有进入应用时记录的干净原始名称（例如非四大运营商/MVNO/自定义卡名），绝不用还原后系统回退的通用名（如 China Unicom）覆盖！
+     * Called after a full restore succeeded and its values were verified:
+     * locks in the real physical MCC/MNC and country code. Name fields are
+     * protected: a clean original name recorded on entry (non-big-four /
+     * MVNO / custom) is never overwritten by the generic name the system
+     * falls back to after restore (e.g. China Unicom).
      */
     public static void saveVerifiedOrigin(
             Context ctx, int subId, String op, String iso, String name, String displayName
@@ -363,7 +379,8 @@ public final class OriginBackupStore {
         if (SimOriginResolver.isValidIso(cleanIso)) {
             ed.putString("orig_iso_" + subId, cleanIso);
         }
-        // 仅当原备份为空或被污染时才写入，保护已记录的真实非四大运营商原名不被 "China Unicom" 覆盖
+        // Write only when the backup is empty or polluted, so a recorded real
+        // non-big-four original name is never overwritten by "China Unicom"
         if (existingName.isEmpty() || existingNamePolluted) {
             if (!cleanName.isEmpty() && !("cn".equals(cleanIso) && SimOriginResolver.looksLikeForeignCarrierForCn(cleanName))) {
                 ed.putString("orig_name_" + subId, cleanName);
@@ -379,7 +396,7 @@ public final class OriginBackupStore {
             }
         }
         ed.apply();
-        LogStore.info("已锁定真实 SIM 原始快照 sub=" + subId + " op=" + cleanOp + " iso=" + cleanIso
+        LogStore.info(L.t("Locked in real original SIM snapshot, sub=", "تم تثبيت لقطة قيم الشريحة الأصلية الحقيقية، sub=") + subId + " op=" + cleanOp + " iso=" + cleanIso
                 + " name=" + (existingName.isEmpty() || existingNamePolluted ? cleanName : existingName)
                 + " disp=" + (existingDisp.isEmpty() || existingDispPolluted ? cleanDisp : existingDisp));
     }
@@ -410,7 +427,7 @@ public final class OriginBackupStore {
         prefs(ctx).edit().putBoolean("deep_stealth_mode", enabled).apply();
     }
 
-    /** 重启 / Shizuku 就绪自动恢复总开关（默认开启） */
+    /** Master switch for auto-restore on reboot / Shizuku ready (default on). */
     public static boolean isAutoRestoreEnabled(Context ctx) {
         if (!isStorageUnlocked(ctx)) return true;
         return prefs(ctx).getBoolean("auto_restore_enabled", true);
@@ -431,7 +448,7 @@ public final class OriginBackupStore {
                 .apply();
     }
 
-    /** 清除该卡槽上次掩埋的草稿/自定义选择记录（还原成功后调用，防止自定义参数残留旧伪装值） */
+    /** Clears the slot's last stealth draft/custom choice (after a successful restore). */
     public static void clearLastChoice(Context ctx, int subId) {
         if (!isStorageUnlocked(ctx) || subId <= 0) return;
         prefs(ctx).edit()
@@ -442,7 +459,7 @@ public final class OriginBackupStore {
                 .apply();
     }
 
-    /** 保存某张 SIM 卡的已激活掩埋档案（供重启后自动恢复） */
+    /** Saves a SIM's active stealth profile (for auto-restore after reboot). */
     public static void saveActiveProfile(
             Context ctx, int subId, int slotIndex,
             String iso, String carrier, String shortName, String mccMnc, boolean deepMode
@@ -464,7 +481,7 @@ public final class OriginBackupStore {
                 .apply();
     }
 
-    /** 清除某张 SIM 卡的自动恢复档案（用户主动点击还原时调用，同步落盘杜绝后台竞态） */
+    /** Clears a SIM's auto-restore profile (user-initiated restore; committed synchronously). */
     public static void clearActiveProfile(Context ctx, int subId) {
         if (!isStorageUnlocked(ctx) || subId <= 0) return;
         SharedPreferences sp = prefs(ctx);
@@ -480,7 +497,7 @@ public final class OriginBackupStore {
         }
     }
 
-    /** 查询指定 subId 当前是否处于自动恢复守护中；兼容从 v2.2.0 升级（自动迁移最近应用过的选择） */
+    /** Whether this subId is under auto-restore guard; v2.2.0 upgrades migrate in migrateLegacyChoicesIfNeeded. */
     public static ActiveProfile getActiveProfile(Context ctx, int subId) {
         if (!isStorageUnlocked(ctx) || subId <= 0) return null;
         SharedPreferences sp = prefs(ctx);
@@ -500,8 +517,9 @@ public final class OriginBackupStore {
     }
 
     /**
-     * 兼容从 v2.2.0 升级的用户：若 v2.2.0 存过 last_iso_<subId> 但还没有 active_enabled_<subId> 记录，
-     * 则一次性平滑迁移为已守护档案（前提是未主动清空过）。
+     * v2.2.0 upgrade compatibility: if last_iso_<subId> was saved but no
+     * active_enabled_<subId> record exists yet, migrate it once into a
+     * guarded profile (unless it was explicitly cleared).
      */
     public static void migrateLegacyChoicesIfNeeded(Context ctx, List<SimAuditInfo> sims) {
         if (!isStorageUnlocked(ctx) || sims == null || sims.isEmpty()) return;
@@ -523,7 +541,9 @@ public final class OriginBackupStore {
                         sp.getString("last_mccmnc_" + s.subId, ""),
                         deep
                 );
-                LogStore.info("已自动迁移旧版掩埋配置至重启守护: SIM" + s.getSlotNumber() + " -> " + lastIso);
+                LogStore.info(L.f("Migrated legacy stealth profile to reboot guard: SIM%1$d -> %2$s",
+                            "تم ترحيل ملف التخفّي القديم إلى حماية إعادة التشغيل: الشريحة %1$d -> %2$s",
+                            s.getSlotNumber(), lastIso));
             }
         }
         sp.edit().putBoolean("v23_migrated_profiles", true).apply();
@@ -560,6 +580,11 @@ public final class OriginBackupStore {
         return prefs(ctx).getString("last_auto_restore_summary", "");
     }
 
+    /**
+     * Persists the auto-restore summary exactly as supplied (already localized
+     * by the caller). It is display-only and never compared, but it stays in
+     * the language active when it was recorded until the next auto-restore.
+     */
     public static void recordAutoRestoreResult(Context ctx, String summary) {
         if (!isStorageUnlocked(ctx)) return;
         prefs(ctx).edit()
@@ -588,7 +613,7 @@ public final class OriginBackupStore {
         return prefs(ctx).getString("last_mccmnc_" + subId, "");
     }
 
-    /** UI 风格模式：AUTO（默认自动按系统名称适配）或具体风格枚举名 */
+    /** UI style mode: AUTO (adapt to the system name) or a style enum name. Stored value is never localized. */
     public static String getUiStyleMode(Context ctx) {
         if (!isStorageUnlocked(ctx)) return "AUTO";
         return prefs(ctx).getString("ui_style_mode", "AUTO");
@@ -599,7 +624,7 @@ public final class OriginBackupStore {
         prefs(ctx).edit().putString("ui_style_mode", modeName == null ? "AUTO" : modeName).apply();
     }
 
-    /** 提权工作模式：AUTO / ROOT / SHIZUKU */
+    /** Privilege mode: AUTO / ROOT / SHIZUKU. Stored enum name is never localized. */
     public static PrivMode getPrivMode(Context ctx) {
         if (!isStorageUnlocked(ctx)) return PrivMode.AUTO;
         return PrivMode.parse(prefs(ctx).getString("priv_mode", PrivMode.AUTO.name()));
@@ -610,7 +635,7 @@ public final class OriginBackupStore {
         prefs(ctx).edit().putString("priv_mode", (mode == null ? PrivMode.AUTO : mode).name()).apply();
     }
 
-    /** 记录设备是否曾成功通过 Root 授权（用于 AUTO 模式下决定是否静默探测 Root，避免无故弹 su 框） */
+    /** Whether Root was ever granted (AUTO mode uses it to probe Root silently, no stray su prompt). */
     public static boolean wasRootEverGranted(Context ctx) {
         if (!isStorageUnlocked(ctx)) return false;
         return prefs(ctx).getBoolean("root_ever_granted", false);
@@ -621,7 +646,7 @@ public final class OriginBackupStore {
         prefs(ctx).edit().putBoolean("root_ever_granted", granted).apply();
     }
 
-    /** 启动时自动检查更新开关（默认开启） */
+    /** Auto-check for updates on launch (default on). */
     public static boolean isAutoCheckUpdateEnabled(Context ctx) {
         if (!isStorageUnlocked(ctx)) return true;
         return prefs(ctx).getBoolean("auto_check_update_enabled", true);
@@ -652,7 +677,7 @@ public final class OriginBackupStore {
         prefs(ctx).edit().putString("ignored_update_version", version == null ? "" : version.trim()).apply();
     }
 
-    /** 记录上次已向用户自动弹出过“更新后首次更新日志弹窗”的 versionCode */
+    /** versionCode of the last post-update "What's New" changelog popup shown. */
     public static int getLastSeenChangelogVersionCode(Context ctx) {
         if (!isStorageUnlocked(ctx)) return 0;
         return prefs(ctx).getInt("last_seen_changelog_ver_code", 0);

@@ -17,6 +17,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import com.simair.app.MainActivity;
+import com.simair.app.i18n.L;
 import com.simair.app.R;
 import com.simair.app.model.SimAuditInfo;
 import com.simair.app.model.StealthResult;
@@ -31,13 +32,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import rikka.shizuku.Shizuku;
 
 /**
- * 重启 / Shizuku 重连 / 飞行模式恢复 多通道无感自动恢复引擎。
+ * Seamless multi-channel auto-restore engine for restart / Shizuku reconnect /
+ * airplane-mode recovery.
  *
- * 工作原则：
- * 1) 严格幂等：仅当检测到已守护 SIM 的当前系统值已漂移/回退（如重启清空）时才触发写入；
- * 2) 单飞防抖：AtomicBoolean 互斥 + 冷却间隔，杜绝任何广播循环或重复提权；
- * 3) 批处理合并：双卡同一次 Instrumentation 一次恢复，零竞态；
- * 4) 零常驻耗电：开机若 Shizuku 尚未就绪，仅通过系统 JobScheduler 预约延时/Wi-Fi 触发一次。
+ * Principles:
+ * 1) strictly idempotent: writes only when a guarded SIM's current system
+ *    values have drifted or reverted (e.g. cleared by a restart);
+ * 2) single-flight debounce: AtomicBoolean mutex + cooldown interval, so no
+ *    broadcast loop or repeated privilege escalation can occur;
+ * 3) batched: dual SIMs are restored in one Instrumentation pass, zero races;
+ * 4) zero resident power use: if Shizuku is not ready at boot, only a delayed /
+ *    Wi-Fi JobScheduler job is scheduled, once.
  */
 public final class AutoRestoreManager {
     public static final String CHANNEL_ID = "simair_auto_restore";
@@ -147,7 +152,9 @@ public final class AutoRestoreManager {
     }
 
     /**
-     * 广播前置门禁：在冷却期、已有任务在跑、或全部守护卡槽本轮均已熔断时直接拦截，零后台线程开销。
+     * Pre-broadcast gate: rejects immediately during cooldown, while a run is
+     * active, or when every guarded slot is circuit-tripped for this boot --
+     * zero background-thread overhead.
      */
     public static boolean shouldAcceptBackgroundBroadcast(Context context, String trigger) {
         if (context == null) return false;
@@ -284,6 +291,7 @@ public final class AutoRestoreManager {
     ) {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext();
+        L.init(appCtx);
         BG.execute(new Runnable() {
             @Override
             public void run() {
@@ -293,7 +301,8 @@ public final class AutoRestoreManager {
     }
 
     /**
-     * 同步执行一次自动恢复检测与执行（必须在后台线程调用）。
+     * Runs one auto-restore check and execution synchronously
+     * (must be called on a background thread).
      */
     public static RunOutcome runSync(
             Context context,
@@ -306,6 +315,7 @@ public final class AutoRestoreManager {
             return new RunOutcome(RunOutcome.STATUS_SKIPPED_DISABLED, null);
         }
         Context appCtx = context.getApplicationContext();
+        L.init(appCtx);
         if (!OriginBackupStore.isStorageUnlocked(appCtx)) {
             return new RunOutcome(RunOutcome.STATUS_SKIPPED_DISABLED, null);
         }
@@ -334,7 +344,8 @@ public final class AutoRestoreManager {
         }
 
         try {
-            // 1. 检查当前生效的提权通道（原生 Root 直连 或 Shizuku Binder）
+            // 1. Check the currently effective privileged channel
+            //    (native Root direct connection or Shizuku Binder)
             PrivClient.ChannelStatus ch = PrivClient.inspectChannelStatus(appCtx, false, false);
             boolean channelReady = ch.isReady();
             if (!channelReady && waitBrieflyForBinder && ch.selectedMode != PrivMode.ROOT) {
@@ -349,7 +360,9 @@ public final class AutoRestoreManager {
             }
 
             if (!channelReady) {
-                LogStore.info("[AUTO:" + trigger + "] 提权通道(" + ch.selectedMode.name() + ")尚未就绪，预约延迟/Wi-Fi 重试检测");
+                LogStore.info(L.f("[AUTO:%1$s] Privileged channel (%2$s) is not ready yet; scheduling delayed/Wi-Fi retry checks",
+                        "[AUTO:%1$s] قناة الصلاحيات (%2$s) غير جاهزة بعد؛ جارٍ جدولة إعادة المحاولة بعد تأخير أو عند اتصال Wi-Fi",
+                        trigger, ch.selectedMode.name()));
                 scheduleRetryJobs(appCtx);
                 if (allowNotifyWaiting) {
                     showWaitingChannelNotification(appCtx, savedProfiles, ch);
@@ -357,7 +370,9 @@ public final class AutoRestoreManager {
                 return new RunOutcome(RunOutcome.STATUS_WAITING_SHIZUKU, null);
             }
 
-            // 2. 扫描 SIM 并确认卡已完成加载（避免开机/切飞行模式未就绪时抢跑导致 Layer1/Layer2 空跑并误占冷却）
+            // 2. Scan SIMs and confirm they finished loading (avoid racing ahead
+            //    before boot/airplane-mode readiness, which would waste the
+            //    Layer1/Layer2 passes and wrongly consume the cooldown)
             List<SimAuditInfo> sims = SimInspector.scanAllSims(appCtx);
             if (sims.isEmpty() || !hasAnyReadyGuardedSim(appCtx, sims)) {
                 for (int i = 0; i < 6; i++) {
@@ -367,17 +382,21 @@ public final class AutoRestoreManager {
                 }
             }
             if (sims.isEmpty() || !hasAnyReadyGuardedSim(appCtx, sims)) {
-                LogStore.warn("[AUTO:" + trigger + "] SIM 卡尚未完成加载，预约延迟重试并等待 SIM_STATE_CHANGED");
+                LogStore.warn(L.f("[AUTO:%1$s] The SIM has not finished loading; scheduling a delayed retry and waiting for SIM_STATE_CHANGED",
+                        "[AUTO:%1$s] لم يكتمل تحميل الشريحة بعد؛ جارٍ جدولة إعادة محاولة مؤجلة وانتظار SIM_STATE_CHANGED",
+                        trigger));
                 scheduleRetryJobs(appCtx);
                 return new RunOutcome(RunOutcome.STATUS_NO_SIM_READY, null);
             }
 
-            // 在覆盖之前先自愈一次原始备份（重启后此时 SIM 为真实出厂态）
+            // Self-heal the original backup once before overwriting
+            // (right after a restart the SIM is in its true factory state)
             for (SimAuditInfo s : sims) {
                 OriginBackupStore.backupIfAbsent(appCtx, s);
             }
 
-            // 3. 逐卡比对漂移状态（幂等检查：只恢复已就绪、未触发本轮开机熔断且失效/漂移的卡槽）
+            // 3. Compare drift per SIM (idempotency check: restore only slots that
+            //    are ready, not circuit-tripped this boot, and lapsed/drifted)
             List<OriginBackupStore.ActiveProfile> needRestoreList = new ArrayList<>();
             boolean skippedByCircuit = false;
             for (SimAuditInfo sim : sims) {
@@ -400,7 +419,8 @@ public final class AutoRestoreManager {
             }
 
             if (needRestoreList.isEmpty()) {
-                // 双卡开机竞态保护：若仍有已守护 subId 尚未出现在当前 sims 中，则保留重试任务不提前取消
+                // Dual-SIM boot race guard: if a guarded subId has not appeared in
+                // the current sims yet, keep the retry jobs instead of cancelling early
                 boolean allGuardedPresent = true;
                 for (OriginBackupStore.ActiveProfile gp : savedProfiles) {
                     if (findSimBySubId(sims, gp.subId) == null) {
@@ -414,7 +434,9 @@ public final class AutoRestoreManager {
                     scheduleRetryJobs(appCtx);
                 }
                 if (skippedByCircuit) {
-                    LogStore.info("[AUTO:" + trigger + "] 守护卡槽已触发本轮开机熔断保护，跳过后台重复写入");
+                    LogStore.info(L.f("[AUTO:%1$s] Guarded slot is circuit-tripped for this boot; skipping repeated background writes",
+                            "[AUTO:%1$s] فتحة الشريحة المحمية موقوفة احترازيًا في إعادة التشغيل هذه؛ يتم تخطي الكتابات المتكررة في الخلفية",
+                            trigger));
                     return new RunOutcome(RunOutcome.STATUS_CIRCUIT_TRIPPED, null);
                 }
                 if (allGuardedPresent) {
@@ -423,7 +445,8 @@ public final class AutoRestoreManager {
                 return new RunOutcome(RunOutcome.STATUS_ALREADY_CLEAN, null);
             }
 
-            // 写入前二次确认档案仍处于守护态（关闭与用户点击「还原」之间的微秒级竞态窗口）
+            // Re-confirm each profile is still guarded before writing (closes the
+            // microsecond race window against the user tapping Restore)
             List<OriginBackupStore.ActiveProfile> finalTargets = new ArrayList<>();
             for (OriginBackupStore.ActiveProfile p : needRestoreList) {
                 if (OriginBackupStore.getActiveProfile(appCtx, p.subId) != null) {
@@ -436,9 +459,12 @@ public final class AutoRestoreManager {
                 return new RunOutcome(RunOutcome.STATUS_ALREADY_CLEAN, null);
             }
 
-            LogStore.info("[AUTO:" + trigger + "] 通过 " + ch.activeShortLabel() + " 检测到 " + finalTargets.size() + " 张 SIM 掩埋已失效，开始自动恢复…");
+            LogStore.info(L.f("[AUTO:%1$s] Via %2$s, detected %3$d SIM(s) whose masking has lapsed; starting auto-restore\u2026",
+                    "[AUTO:%1$s] عبر %2$s، تم رصد %3$d من الشرائح انتهى إخفاؤها؛ بدء الاستعادة التلقائية\u2026",
+                    trigger, ch.activeShortLabel(), finalTargets.size()));
 
-            // 4. 一次批处理恢复全部失效卡槽；冷却计时严格记录在执行结束后，彻底杜绝自触发循环
+            // 4. Restore all lapsed slots in one batch; the cooldown timestamp is
+            //    recorded strictly after execution, eliminating self-trigger loops
             StealthResult res = null;
             try {
                 res = PrivClient.applyStealthBatch(appCtx, finalTargets, trigger);
@@ -446,7 +472,7 @@ public final class AutoRestoreManager {
                 markAutoRunFinished(appCtx);
             }
 
-            // 5. 写入后逐卡校验并维护本轮开机熔断保护
+            // 5. Verify each SIM after writing and maintain this boot's circuit breaker
             cancelScheduledJobs(appCtx);
             if (res.ok) {
                 OriginBackupStore.recordAutoRestoreResult(appCtx, res.summary);
@@ -457,12 +483,14 @@ public final class AutoRestoreManager {
                     boolean stillDrifted = after == null || needsRestore(after, p);
                     if (stillDrifted) {
                         tripCircuitForBoot(appCtx, p.subId);
-                        LogStore.warn("[AUTO:" + trigger + "] SIM" + (p.slotIndex + 1) + "(sub=" + p.subId
-                                + ") 恢复后系统仍未回读到目标值，已触发本轮开机熔断保护（防止循环写入，重启或手动重新应用后解除）");
+                        LogStore.warn(L.f("[AUTO:%1$s] SIM%2$d (sub=%3$d) still does not read back the target values after restore; circuit breaker tripped for this boot (prevents write loops; clears after a restart or manual re-apply)",
+                                "[AUTO:%1$s] الشريحة SIM%2$d (sub=%3$d) لا تُظهر القيم المستهدفة بعد الاستعادة؛ تم تفعيل الإيقاف الاحترازي لإعادة التشغيل هذه (لمنع حلقات الكتابة؛ ويُرفع بعد إعادة التشغيل أو إعادة التطبيق يدويًا)",
+                                trigger, p.slotIndex + 1, p.subId));
                     } else if (attempts >= MAX_AUTO_ATTEMPTS_PER_BOOT) {
                         tripCircuitForBoot(appCtx, p.subId);
-                        LogStore.info("[AUTO:" + trigger + "] SIM" + (p.slotIndex + 1) + "(sub=" + p.subId
-                                + ") 已达本轮开机自动恢复上限(" + attempts + "次)，锁定停止后续后台重试");
+                        LogStore.info(L.f("[AUTO:%1$s] SIM%2$d (sub=%3$d) reached this boot's auto-restore limit (%4$d attempts); locked against further background retries",
+                                "[AUTO:%1$s] بلغت الشريحة SIM%2$d (sub=%3$d) حد الاستعادة التلقائية لإعادة التشغيل هذه (%4$d محاولات)؛ تم إيقاف المزيد من المحاولات في الخلفية",
+                                trigger, p.slotIndex + 1, p.subId, attempts));
                     }
                 }
                 if (!"ui_foreground".equals(trigger) && !"ui_manual_check".equals(trigger)) {
@@ -475,7 +503,9 @@ public final class AutoRestoreManager {
                     incrementBootAttempt(appCtx, p.subId);
                     tripCircuitForBoot(appCtx, p.subId);
                 }
-                LogStore.warn("[AUTO:" + trigger + "] 自动恢复未成功并已触发本轮开机熔断: " + res.summary);
+                LogStore.warn(L.f("[AUTO:%1$s] Auto-restore did not succeed; circuit breaker tripped for this boot: %2$s",
+                        "[AUTO:%1$s] لم تنجح الاستعادة التلقائية؛ تم تفعيل الإيقاف الاحترازي لإعادة التشغيل هذه: %2$s",
+                        trigger, res.summary));
                 if (allowNotifyWaiting) {
                     showWaitingChannelNotification(appCtx, savedProfiles, ch);
                 }
@@ -489,7 +519,8 @@ public final class AutoRestoreManager {
     }
 
     /**
-     * 判断某张 SIM 当前系统状态是否已相对目标档案失效/漂移（例如手机重启、开关飞行模式或系统重载后）。
+     * Whether a SIM's current system state has lapsed/drifted from its target
+     * profile (e.g. after a phone restart, airplane-mode toggle, or system reload).
      */
     public static boolean needsRestore(SimAuditInfo sim, OriginBackupStore.ActiveProfile profile) {
         if (sim == null || profile == null || !profile.isValid()) return false;
@@ -515,6 +546,7 @@ public final class AutoRestoreManager {
     public static final int JOB_ID_IMMEDIATE = 8303;
 
     public static boolean scheduleImmediateBootJob(Context context) {
+        L.init(context);
         try {
             JobScheduler js = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (js == null) return false;
@@ -525,32 +557,37 @@ public final class AutoRestoreManager {
                     .build();
             return js.schedule(immediate) == JobScheduler.RESULT_SUCCESS;
         } catch (Throwable t) {
-            LogStore.warn("预约立即恢复 Job 失败: " + t.getMessage());
+            LogStore.warn(L.f("Failed to schedule the immediate restore job: %1$s",
+                    "فشل جدولة مهمة الاستعادة الفورية: %1$s", String.valueOf(t.getMessage())));
             return false;
         }
     }
 
     public static void scheduleRetryJobs(Context context) {
+        L.init(context);
         try {
             JobScheduler js = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (js == null) return;
             ComponentName svc = new ComponentName(context, AutoRestoreJobService.class);
 
-            // 任务 1：20 秒后延迟重试一次（覆盖开机慢速初始化 & Shizuku 进程观察者补推 Binder）
+            // Job 1: one delayed retry after 20 seconds (covers slow boot
+            // initialization and Shizuku's process observer re-pushing the Binder)
             JobInfo delayed = new JobInfo.Builder(JOB_ID_DELAYED, svc)
                     .setMinimumLatency(20_000L)
                     .setOverrideDeadline(50_000L)
                     .build();
             js.schedule(delayed);
 
-            // 任务 2：连接 Wi-Fi 后触发一次（精准匹配 Shizuku 无线调试开机自动启动的时机）
+            // Job 2: fires once Wi-Fi connects (precisely matches the moment
+            // Shizuku wireless debugging auto-starts at boot)
             JobInfo wifiJob = new JobInfo.Builder(JOB_ID_WIFI, svc)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
                     .setMinimumLatency(6_000L)
                     .build();
             js.schedule(wifiJob);
         } catch (Throwable t) {
-            LogStore.warn("预约自动恢复 Job 失败: " + t.getMessage());
+            LogStore.warn(L.f("Failed to schedule the auto-restore jobs: %1$s",
+                    "فشل جدولة مهام الاستعادة التلقائية: %1$s", String.valueOf(t.getMessage())));
         }
     }
 
@@ -575,13 +612,15 @@ public final class AutoRestoreManager {
     }
 
     private static void ensureChannel(Context context, NotificationManager nm) {
+        L.init(context);
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(
                     CHANNEL_ID,
-                    "重启自动恢复提醒",
+                    L.t("Auto-restore after restart", "الاستعادة التلقائية بعد إعادة التشغيل"),
                     NotificationManager.IMPORTANCE_DEFAULT
             );
-            ch.setDescription("手机重启清空系统临时 SIM 覆写后，提醒启动 Shizuku 或通知已自动恢复");
+            ch.setDescription(L.t("Reminds you to start Shizuku, or confirms the restore, after a restart clears the system's temporary SIM overrides",
+                    "يذكّرك بتشغيل Shizuku أو يؤكد الاستعادة بعد أن تمسح إعادة التشغيل تجاوزات الشريحة المؤقتة في النظام"));
             ch.setShowBadge(false);
             nm.createNotificationChannel(ch);
         }
@@ -596,6 +635,7 @@ public final class AutoRestoreManager {
             List<OriginBackupStore.ActiveProfile> profiles,
             PrivClient.ChannelStatus ch
     ) {
+        L.init(context);
         if (!hasNotificationPermission(context)) return;
         try {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -619,15 +659,20 @@ public final class AutoRestoreManager {
                     ? new Notification.Builder(context, CHANNEL_ID)
                     : new Notification.Builder(context);
             b.setSmallIcon(R.drawable.ic_stat_simair)
-                    .setContentTitle("SIM 掩埋待恢复 · " + targets)
+                    .setContentTitle(L.f("SIM masking awaiting restore \u00b7 %1$s",
+                            "إخفاء الشريحة بانتظار الاستعادة \u00b7 %1$s", targets))
                     .setContentText(isRootMode
-                            ? "系统重启清空了临时覆写，请确认 Root 永久授权已开启"
-                            : "系统重启清空了临时覆写，启动 Shizuku 或授权 Root 后将自动恢复")
-                    .setStyle(new Notification.BigTextStyle().bigText(
-                            "Android " + Build.VERSION.RELEASE + " 重启后会清空非系统应用的临时 SIM 覆写。\n"
-                                    + (isRootMode
-                                    ? ("当前为原生 Root 模式，确认 Magisk / KernelSU / APatch 已永久授权 SIM Air 后，开机将自动恢复 " + targets + "。")
-                                    : ("只要启动 Shizuku（或在 SIM Air 中开启原生 Root 模式），后台将自动恢复 " + targets + "，无需手动重设。"))))
+                            ? L.t("The restart cleared the temporary overrides; make sure permanent Root access is granted",
+                                    "مسحت إعادة التشغيل التجاوزات المؤقتة؛ تأكد من منح صلاحية Root الدائمة")
+                            : L.t("The restart cleared the temporary overrides; they will be restored automatically once Shizuku starts or Root is granted",
+                                    "مسحت إعادة التشغيل التجاوزات المؤقتة؛ وستتم استعادتها تلقائيًا عند تشغيل Shizuku أو منح صلاحية Root"))
+                    .setStyle(new Notification.BigTextStyle().bigText(isRootMode
+                            ? L.f("Android %1$s clears temporary SIM overrides from non-system apps after a restart.\nYou are in native Root mode. Make sure Magisk / KernelSU / APatch has permanently granted SIM Air root access, and %2$s will be restored automatically after boot.",
+                                    "يمسح Android %1$s تجاوزات الشريحة المؤقتة من التطبيقات غير النظامية بعد إعادة التشغيل.\nأنت في وضع Root الأصلي. تأكد من منح Magisk / KernelSU / APatch صلاحية Root الدائمة لتطبيق SIM Air، وستتم استعادة %2$s تلقائيًا بعد إعادة التشغيل.",
+                                    Build.VERSION.RELEASE, targets)
+                            : L.f("Android %1$s clears temporary SIM overrides from non-system apps after a restart.\nJust start Shizuku (or enable native Root mode in SIM Air) and %2$s will be restored automatically in the background, with no manual setup.",
+                                    "يمسح Android %1$s تجاوزات الشريحة المؤقتة من التطبيقات غير النظامية بعد إعادة التشغيل.\nما عليك سوى تشغيل Shizuku (أو تفعيل وضع Root الأصلي في SIM Air) وستتم استعادة %2$s تلقائيًا في الخلفية دون إعداد يدوي.",
+                                    Build.VERSION.RELEASE, targets)))
                     .setContentIntent(contentPi)
                     .setAutoCancel(true);
 
@@ -635,17 +680,19 @@ public final class AutoRestoreManager {
                 Intent shizukuIntent = buildShizukuLaunchIntent(context);
                 if (shizukuIntent != null) {
                     PendingIntent shizukuPi = PendingIntent.getActivity(context, 102, shizukuIntent, piFlags);
-                    b.addAction(new Notification.Action.Builder(null, "打开 Shizuku", shizukuPi).build());
+                    b.addAction(new Notification.Action.Builder(null, L.t("Open Shizuku", "فتح Shizuku"), shizukuPi).build());
                 }
             }
-            b.addAction(new Notification.Action.Builder(null, "打开 SIM Air", contentPi).build());
+            b.addAction(new Notification.Action.Builder(null, L.t("Open SIM Air", "فتح SIM Air"), contentPi).build());
             nm.notify(NOTIF_ID, b.build());
         } catch (Throwable t) {
-            LogStore.warn("发送待恢复通知失败: " + t.getMessage());
+            LogStore.warn(L.f("Failed to send the pending-restore notification: %1$s",
+                    "فشل إرسال إشعار الاستعادة المعلّقة: %1$s", String.valueOf(t.getMessage())));
         }
     }
 
     public static void showRestoredNotification(Context context, StealthResult res) {
+        L.init(context);
         if (!hasNotificationPermission(context) || res == null) return;
         try {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);

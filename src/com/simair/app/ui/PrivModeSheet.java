@@ -30,12 +30,13 @@ import android.widget.Toast;
 import com.simair.app.core.AppMeta;
 import com.simair.app.core.OriginBackupStore;
 import com.simair.app.priv.PrivClient;
+import com.simair.app.i18n.L;
 import com.simair.app.priv.PrivMode;
 
 /**
- * Apple HIG 风格「提权引擎与通道管理」抽屉：
- * 支持在「智能自动 / 原生 Root 模式 / Shizuku 免 Root 模式」间实时切换，
- * 并提供一键 Root 端到端自检授权与 Shizuku 快速授权入口。
+ * Apple HIG style privilege-engine and channel management sheet:
+ * switch live between Smart Auto / Native Root / Shizuku (no Root),
+ * with one-tap Root self-check authorization and Shizuku quick grant.
  */
 public final class PrivModeSheet {
 
@@ -57,6 +58,7 @@ public final class PrivModeSheet {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         final FrameLayout root = new FrameLayout(context);
+        L.applyDirection(root);
         final View scrim = new View(context);
         scrim.setBackgroundColor(pal.dark ? 0x99000000 : 0x5A000000);
         scrim.setAlpha(0f);
@@ -95,7 +97,7 @@ public final class PrivModeSheet {
             public void onClick(View v) { dismiss.run(); }
         });
 
-        // 顶部抓手与标题
+        // Top handle and title
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -114,7 +116,7 @@ public final class PrivModeSheet {
         header.addView(titleRow, trLp);
 
         TextView titleTv = new TextView(context);
-        titleTv.setText("提权引擎与 Root 模式");
+        titleTv.setText(L.t("Privilege engine & Root mode", "محرك الصلاحيات ووضع Root"));
         titleTv.setTextSize(20f);
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleTv.setTextColor(pal.textPrimary);
@@ -128,7 +130,7 @@ public final class PrivModeSheet {
         titleRow.addView(closeBtn);
         sheet.addView(header);
 
-        // 下拉手势关闭
+        // Drag down to dismiss
         header.setOnTouchListener(new View.OnTouchListener() {
             float downY;
             @Override
@@ -167,17 +169,19 @@ public final class PrivModeSheet {
         sv.addView(body, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 1. 实时通道状态卡片
-        body.addView(makeSectionLabel(context, pal, "实时通道诊断", 4));
+        // 1. Live channel status card
+        body.addView(makeSectionLabel(context, pal, L.t("Live channel diagnostics", "تشخيص القناة المباشر"), 4));
 
         LinearLayout statCard = new LinearLayout(context);
         statCard.setOrientation(LinearLayout.VERTICAL);
         statCard.setBackground(UiKit.appleCard(context, pal));
 
         String activeText = status.isRootActive()
-                ? "原生 Root (UID 0 直连)"
-                : (status.isShizukuActive() ? "Shizuku (免重启提权)" : "尚未就绪");
-        addSpecRow(context, pal, statCard, "当前生效通道", activeText,
+                ? L.t("Native Root (UID 0 direct)", "Root الأصلي (UID 0 مباشر)")
+                : (status.isShizukuActive()
+                        ? L.t("Shizuku (privilege without reboot)", "Shizuku (صلاحيات دون إعادة تشغيل)")
+                        : L.t("Not ready yet", "غير جاهز بعد"));
+        addSpecRow(context, pal, statCard, L.t("Active channel", "القناة الفعّالة"), activeText,
                 status.isReady() ? pal.ok : pal.err, true);
 
         statCard.addView(UiKit.makeHairline(context, pal, 16));
@@ -185,38 +189,40 @@ public final class PrivModeSheet {
         String rootText;
         int rootColor;
         if (status.rootGranted) {
-            rootText = status.rootLabel.isEmpty() ? "已授权 (UID 0)" : ("已授权 · " + status.rootLabel);
+            rootText = status.rootLabel.isEmpty()
+                    ? L.t("Authorized (UID 0)", "مصرّح (UID 0)")
+                    : L.f("Authorized \u00b7 %1$s", "مصرّح \u00b7 %1$s", status.rootLabel);
             rootColor = pal.ok;
         } else if (status.suBinaryPresent) {
             rootText = status.rootLabel.isEmpty()
-                    ? "检测到 Root 环境（未授权）"
-                    : ("检测到 " + status.rootLabel + "（待授权）");
+                    ? L.t("Root environment detected (not authorized)", "تم اكتشاف بيئة Root (غير مصرّح)")
+                    : L.f("%1$s detected (authorization pending)", "تم اكتشاف %1$s (بانتظار التصريح)", status.rootLabel);
             rootColor = pal.warn;
         } else {
-            rootText = "未检测到 Root";
+            rootText = L.t("No Root detected", "لم يتم اكتشاف Root");
             rootColor = pal.textHint;
         }
-        addSpecRow(context, pal, statCard, "原生 Root (su)", rootText, rootColor, false);
+        addSpecRow(context, pal, statCard, L.t("Native Root (su)", "Root الأصلي (su)"), rootText, rootColor, false);
 
         statCard.addView(UiKit.makeHairline(context, pal, 16));
 
         String shizukuText;
         int shizukuColor;
         if (status.shizukuBinderReady && status.shizukuGranted) {
-            shizukuText = "已连接并授权";
+            shizukuText = L.t("Connected & authorized", "متصل ومصرّح");
             shizukuColor = pal.ok;
         } else if (status.shizukuBinderReady) {
-            shizukuText = "服务运行中（待授权）";
+            shizukuText = L.t("Service running (authorization pending)", "الخدمة تعمل (بانتظار التصريح)");
             shizukuColor = pal.warn;
         } else {
-            shizukuText = "未启动或未安装";
+            shizukuText = L.t("Not started or not installed", "غير مشغّل أو غير مثبّت");
             shizukuColor = pal.textHint;
         }
-        addSpecRow(context, pal, statCard, "Shizuku 服务", shizukuText, shizukuColor, false);
+        addSpecRow(context, pal, statCard, L.t("Shizuku service", "خدمة Shizuku"), shizukuText, shizukuColor, false);
         body.addView(statCard);
 
-        // 2. 切换提权模式列表
-        body.addView(makeSectionLabel(context, pal, "选择提权工作模式", 18));
+        // 2. Privilege mode list
+        body.addView(makeSectionLabel(context, pal, L.t("Choose privilege mode", "اختر وضع الصلاحيات"), 18));
 
         LinearLayout modeCard = new LinearLayout(context);
         modeCard.setOrientation(LinearLayout.VERTICAL);
@@ -234,7 +240,7 @@ public final class PrivModeSheet {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(UiKit.dp(context, 60));
-            row.setPadding(UiKit.dp(context, 15), UiKit.dp(context, 11), UiKit.dp(context, 16), UiKit.dp(context, 11));
+            row.setPaddingRelative(UiKit.dp(context, 15), UiKit.dp(context, 11), UiKit.dp(context, 16), UiKit.dp(context, 11));
             float topR = (i == 0) ? pal.cardRadiusDp : 0f;
             float botR = (i == modes.length - 1) ? pal.cardRadiusDp : 0f;
             row.setBackground(UiKit.rippleInsetRow(context, pal, topR, botR));
@@ -245,13 +251,13 @@ public final class PrivModeSheet {
                     : (mode == PrivMode.SHIZUKU ? AppleIcons.Kind.SHIELD : AppleIcons.Kind.BOLT);
             FrameLayout badge = AppleIcons.squircleBadge(context, badgeColor, badgeIcon, 0xFFFFFFFF, 32, 8.5f);
             LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32));
-            bLp.rightMargin = UiKit.dp(context, 13);
+            bLp.setMarginEnd(UiKit.dp(context, 13));
             row.addView(badge, bLp);
 
             LinearLayout texts = new LinearLayout(context);
             texts.setOrientation(LinearLayout.VERTICAL);
             TextView nameTv = new TextView(context);
-            String title = mode == PrivMode.AUTO ? "智能自动（推荐）" : mode.title;
+            String title = modeTitle(mode);
             nameTv.setText(title);
             nameTv.setTextSize(15f);
             nameTv.setTypeface(Typeface.create("sans-serif-medium", isSelected ? Typeface.BOLD : Typeface.NORMAL));
@@ -259,7 +265,7 @@ public final class PrivModeSheet {
             texts.addView(nameTv);
 
             TextView subTv = new TextView(context);
-            subTv.setText(mode.desc);
+            subTv.setText(modeDesc(mode));
             subTv.setTextSize(12f);
             subTv.setTextColor(pal.textSecondary);
             LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
@@ -296,14 +302,15 @@ public final class PrivModeSheet {
         body.addView(modeCard);
 
         TextView noteTv = new TextView(context);
-        noteTv.setText("原生 Root 兼容 Magisk / Kitsune / KernelSU / SukiSU / APatch：使用 KernelSU 或 APatch 请先在管理器「超级用户」中手动勾选 SIM Air；使用 Magisk 请勿将本应用加入排除列表（DenyList）。");
+        noteTv.setText(L.t("Native Root works with Magisk / Kitsune / KernelSU / SukiSU / APatch: with KernelSU or APatch, first tick SIM Air manually under Superuser in the manager; with Magisk, do not add this app to the DenyList.",
+                "يعمل Root الأصلي مع Magisk / Kitsune / KernelSU / SukiSU / APatch: مع KernelSU أو APatch ضع علامة على SIM Air يدوياً أولاً ضمن «المستخدم الخارق» في المدير؛ ومع Magisk لا تضف هذا التطبيق إلى قائمة الاستبعاد (DenyList)."));
         noteTv.setTextSize(12f);
         noteTv.setTextColor(pal.textHint);
         noteTv.setLineSpacing(UiKit.dp(context, 2.5f), 1f);
         noteTv.setPadding(UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 10), UiKit.dp(context, 14));
         body.addView(noteTv);
 
-        // 2.5 未检测到 Shizuku 权限时，展示 Shevery 仓库直达卡片
+        // 2.5 Shevery repository card when no Shizuku permission is detected
         if (!status.shizukuGranted) {
             LinearLayout sheveryCard = new LinearLayout(context);
             sheveryCard.setOrientation(LinearLayout.HORIZONTAL);
@@ -319,14 +326,14 @@ public final class PrivModeSheet {
 
             FrameLayout shBadge = AppleIcons.squircleBadge(context, 0xFF5856D6, AppleIcons.Kind.REPO_LINK, 0xFFFFFFFF, 34, 9.5f);
             LinearLayout.LayoutParams shbLp = new LinearLayout.LayoutParams(UiKit.dp(context, 34), UiKit.dp(context, 34));
-            shbLp.rightMargin = UiKit.dp(context, 12);
+            shbLp.setMarginEnd(UiKit.dp(context, 12));
             sheveryCard.addView(shBadge, shbLp);
 
             LinearLayout shTexts = new LinearLayout(context);
             shTexts.setOrientation(LinearLayout.VERTICAL);
 
             TextView shTitle = new TextView(context);
-            shTitle.setText("未检测到 Shizuku？下载 Shevery");
+            shTitle.setText(L.t("No Shizuku? Get Shevery", "لا يوجد Shizuku؟ احصل على Shevery"));
             shTitle.setTextSize(14f);
             shTitle.setSingleLine(true);
             shTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -335,7 +342,8 @@ public final class PrivModeSheet {
             shTexts.addView(shTitle);
 
             TextView shSub = new TextView(context);
-            shSub.setText(AppMeta.SHEVERY_REPO_SHORT + " · Shizuku 增强分支");
+            shSub.setText(L.f("%1$s \u00b7 enhanced Shizuku fork", "%1$s \u00b7 نسخة Shizuku محسّنة",
+                    AppMeta.SHEVERY_REPO_SHORT));
             shSub.setTextSize(11.8f);
             shSub.setSingleLine(true);
             shSub.setEllipsize(TextUtils.TruncateAt.END);
@@ -347,7 +355,7 @@ public final class PrivModeSheet {
             sheveryCard.addView(shTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView goPill = new TextView(context);
-            goPill.setText("仓库");
+            goPill.setText(L.t("Repo", "المستودع"));
             goPill.setTextSize(12f);
             goPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             goPill.setTextColor(pal.dark ? 0xFF8B89FF : 0xFF5856D6);
@@ -355,7 +363,7 @@ public final class PrivModeSheet {
             goPill.setBackground(UiKit.roundRect(context, UiKit.withAlpha(0xFF5856D6, pal.dark ? 0x33 : 0x18), 999, 0, 0));
             LinearLayout.LayoutParams gpLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            gpLp.leftMargin = UiKit.dp(context, 8);
+            gpLp.setMarginStart(UiKit.dp(context, 8));
             sheveryCard.addView(goPill, gpLp);
 
             UiKit.attachPressBounce(sheveryCard, 0.97f);
@@ -372,7 +380,7 @@ public final class PrivModeSheet {
                         ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
                         if (cm != null) {
                             cm.setPrimaryClip(ClipData.newPlainText("Shevery GitHub", AppMeta.SHEVERY_REPO_URL));
-                            Toast.makeText(context, "已复制 Shevery 仓库链接", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(context, L.t("Shevery repository link copied", "تم نسخ رابط مستودع Shevery"), Toast.LENGTH_SHORT).show();
                         }
                     }
                 }
@@ -383,7 +391,9 @@ public final class PrivModeSheet {
                     ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
                     if (cm != null) {
                         cm.setPrimaryClip(ClipData.newPlainText("Shevery GitHub", AppMeta.SHEVERY_REPO_URL));
-                        Toast.makeText(context, "已复制 Shevery 仓库链接：" + AppMeta.SHEVERY_REPO_URL, Toast.LENGTH_SHORT).show();
+                        Toast.makeText(context, L.f("Shevery repository link copied: %1$s",
+                                "تم نسخ رابط مستودع Shevery: %1$s", AppMeta.SHEVERY_REPO_URL),
+                                Toast.LENGTH_SHORT).show();
                     }
                     return true;
                 }
@@ -395,12 +405,14 @@ public final class PrivModeSheet {
             body.addView(sheveryCard, scLp);
         }
 
-        // 3. 快捷操作按钮行
+        // 3. Quick-action button row
         LinearLayout btnRow = new LinearLayout(context);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
         TextView testRootBtn = new TextView(context);
-        testRootBtn.setText(status.rootGranted ? "自检 Root 通道" : "申请 Root 授权");
+        testRootBtn.setText(status.rootGranted
+                ? L.t("Self-check Root channel", "فحص قناة Root ذاتياً")
+                : L.t("Request Root authorization", "طلب تصريح Root"));
         testRootBtn.setTextSize(13.5f);
         testRootBtn.setGravity(Gravity.CENTER);
         testRootBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -424,11 +436,13 @@ public final class PrivModeSheet {
             }
         });
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        rLp.rightMargin = UiKit.dp(context, 10);
+        rLp.setMarginEnd(UiKit.dp(context, 10));
         btnRow.addView(testRootBtn, rLp);
 
         TextView shizukuBtn = new TextView(context);
-        shizukuBtn.setText(status.shizukuBinderReady && !status.shizukuGranted ? "授权 Shizuku" : "打开 Shizuku");
+        shizukuBtn.setText(status.shizukuBinderReady && !status.shizukuGranted
+                ? L.t("Authorize Shizuku", "تصريح Shizuku")
+                : L.t("Open Shizuku", "فتح Shizuku"));
         shizukuBtn.setTextSize(13.5f);
         shizukuBtn.setGravity(Gravity.CENTER);
         shizukuBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -472,6 +486,33 @@ public final class PrivModeSheet {
                 .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
     }
 
+    private static String modeTitle(PrivMode mode) {
+        switch (mode) {
+            case ROOT:
+                return L.t("Native Root mode", "وضع Root الأصلي");
+            case SHIZUKU:
+                return L.t("Shizuku mode", "وضع Shizuku");
+            case AUTO:
+            default:
+                return L.t("Smart Auto (recommended)", "تلقائي ذكي (موصى به)");
+        }
+    }
+
+    private static String modeDesc(PrivMode mode) {
+        switch (mode) {
+            case ROOT:
+                return L.t("su + direct UID 0 process, no Shizuku needed",
+                        "su + عملية UID 0 مباشرة، دون حاجة إلى Shizuku");
+            case SHIZUKU:
+                return L.t("No-Root channel via wireless debugging / ADB instrumentation",
+                        "قناة بلا Root عبر التصحيح اللاسلكي / أدوات ADB");
+            case AUTO:
+            default:
+                return L.t("Auto-detects the Shizuku and native Root channels",
+                        "يكتشف تلقائياً قناتي Shizuku وRoot الأصلي");
+        }
+    }
+
     private static TextView makeSectionLabel(Context ctx, UiKit.Palette pal, String text, int topMarginDp) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
@@ -482,7 +523,7 @@ public final class PrivModeSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = UiKit.dp(ctx, topMarginDp);
         lp.bottomMargin = UiKit.dp(ctx, 8);
-        lp.leftMargin = UiKit.dp(ctx, 10);
+        lp.setMarginStart(UiKit.dp(ctx, 10));
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -508,7 +549,7 @@ public final class PrivModeSheet {
         vTv.setTypeface(boldVal ? Typeface.create("sans-serif-medium", Typeface.BOLD) : Typeface.DEFAULT);
         vTv.setTextColor(valueColor);
         LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        vLp.leftMargin = UiKit.dp(ctx, 12);
+        vLp.setMarginStart(UiKit.dp(ctx, 12));
         row.addView(vTv, vLp);
 
         card.addView(row);

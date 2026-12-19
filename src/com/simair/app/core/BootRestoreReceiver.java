@@ -3,12 +3,15 @@ package com.simair.app.core;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import com.simair.app.i18n.L;
 
 /**
- * 开机完成 / 应用覆盖升级 / SIM 就绪广播接收器：
- * 1) 拉起本应用进程，促使 Shizuku 的 IProcessObserver 立即向 SimAirShizukuProvider 补推 Binder；
- * 2) 若 Shizuku 已就绪则当场静默恢复所有守护卡槽；
- * 3) 若刚开机 Shizuku 尚未启动，则预约系统 JobScheduler（20s 延时 + Wi-Fi 联网自动触发）并发送待恢复提醒。
+ * Receiver for boot-completed / app-updated / SIM-ready broadcasts:
+ * 1) starts this app's process so Shizuku's IProcessObserver immediately
+ *    re-pushes its Binder to SimAirShizukuProvider;
+ * 2) if Shizuku is already ready, silently restores every guarded slot on the spot;
+ * 3) if Shizuku has not started yet right after boot, schedules JobScheduler
+ *    jobs (20s delay + Wi-Fi trigger) and posts a pending-restore reminder.
  */
 public class BootRestoreReceiver extends BroadcastReceiver {
 
@@ -19,6 +22,7 @@ public class BootRestoreReceiver extends BroadcastReceiver {
         if (action == null) return;
 
         final Context appCtx = context.getApplicationContext();
+        L.init(appCtx);
         if (!OriginBackupStore.isStorageUnlocked(appCtx)) return;
         if (!OriginBackupStore.isAutoRestoreEnabled(appCtx)) return;
         if (!OriginBackupStore.hasAnyActiveProfile(appCtx)) return;
@@ -32,7 +36,8 @@ public class BootRestoreReceiver extends BroadcastReceiver {
             trigger = "pkg_replaced";
             isBoot = false;
         } else if ("android.intent.action.SIM_STATE_CHANGED".equals(action)) {
-            // 仅响应最终 LOADED 状态，不再响应过渡态 READY，避免双广播连续撞击系统服务
+            // Only react to the final LOADED state, not the transitional READY,
+            // so twin broadcasts do not hammer system services back to back
             String ss = intent.getStringExtra("ss");
             if (!"LOADED".equals(ss)) {
                 return;
@@ -43,15 +48,19 @@ public class BootRestoreReceiver extends BroadcastReceiver {
             return;
         }
 
-        // 冷却期 / 已有任务在跑 / 全部守护卡槽本轮均已熔断时直接静默放行，绝不拉起后台线程与提权通道
+        // During cooldown, while a run is active, or when every guarded slot is
+        // circuit-tripped for this boot, pass silently: never spin up a
+        // background thread or the privileged channel
         if (!isBoot && !AutoRestoreManager.shouldAcceptBackgroundBroadcast(appCtx, trigger)) {
             return;
         }
 
         LogStore.init(appCtx);
-        LogStore.info("BootRestoreReceiver 收到事件: " + action + " (" + trigger + ")");
+        LogStore.info(L.f("BootRestoreReceiver received event: %1$s (%2$s)",
+                "استقبل مستقبِل الاستعادة بعد إعادة التشغيل حدثًا: %1$s (%2$s)", action, trigger));
 
-        // 优先移交 JobScheduler 立即异步执行，彻底避免触发 BroadcastReceiver 10s ANR 限制
+        // Prefer handing off to JobScheduler for immediate async execution,
+        // fully avoiding the BroadcastReceiver 10s ANR limit
         if (AutoRestoreManager.scheduleImmediateBootJob(appCtx)) {
             if (isBoot) {
                 AutoRestoreManager.scheduleRetryJobs(appCtx);
@@ -59,7 +68,8 @@ public class BootRestoreReceiver extends BroadcastReceiver {
             return;
         }
 
-        // 兜底：JobScheduler 不可用时再使用 goAsync（关闭长循环等待以严格控制在 10s 内）
+        // Fallback: only if JobScheduler is unavailable, use goAsync
+        // (no long wait loops, to stay strictly within 10s)
         final PendingResult pr = goAsync();
         Thread t = new Thread(new Runnable() {
             @Override
@@ -67,7 +77,7 @@ public class BootRestoreReceiver extends BroadcastReceiver {
                 try {
                     AutoRestoreManager.runSync(appCtx, trigger, false, false, isBoot);
                 } catch (Throwable err) {
-                    LogStore.err("BootRestoreReceiver 执行异常", err);
+                    LogStore.err(L.t("BootRestoreReceiver failed", "حدث خطأ في مستقبِل الاستعادة بعد إعادة التشغيل"), err);
                 } finally {
                     try {
                         pr.finish();

@@ -30,15 +30,16 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import com.simair.app.data.RegionCatalog;
+import com.simair.app.i18n.L;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Apple HIG 风格国家/地区与运营商弹性选择抽屉：
- * - Android 12+ 硬件窗口毛玻璃背景 + 同心圆角顶部抽屉；
- * - SF Symbols 矢量搜索图标、胶囊快选芯片、精致选中对勾；
- * - 柔和物理弹性阻尼滚轮（低频优雅过渡，丝滑克制无过度形变）。
+ * Apple HIG-style elastic country/region and carrier picker sheet:
+ * - Android 12+ hardware window blur behind a concentric-corner top sheet;
+ * - SF Symbols vector search icon, capsule quick-pick chips, refined check mark;
+ * - Soft physical elastic damping on the scrolling list (low-frequency, restrained).
  */
 public final class SmoothPickerSheet {
 
@@ -83,6 +84,60 @@ public final class SmoothPickerSheet {
 
     private SmoothPickerSheet() {}
 
+    /** Localized region display name from the catalog (Arabic or English). */
+    private static String localizedRegionName(RegionCatalog.RegionItem r) {
+        return r == null ? "" : r.displayName();
+    }
+
+    private static boolean regionMatches(RegionCatalog.RegionItem r, String queryLower) {
+        return r.matches(queryLower)
+                || localizedRegionName(r).toLowerCase(Locale.ROOT).contains(queryLower);
+    }
+
+    /** Region row subtitle: default carrier, plus the English name in Arabic mode. */
+    private static String regionSubtitle(RegionCatalog.RegionItem r,
+                                         RegionCatalog.CarrierItem defC) {
+        String carrier = defC != null ? defC.spn + " (" + defC.mccMnc + ")" : "";
+        if (L.isArabic()) {
+            return carrier.isEmpty() ? r.enName : r.enName + " \u00b7 " + carrier;
+        }
+        return carrier;
+    }
+
+    /** Picker section for a region code, mirroring the catalog grouping. */
+    private static String regionGroupKey(String code) {
+        if (code == null) return "ASIA";
+        switch (code.toUpperCase(Locale.ROOT)) {
+            case "GB": case "DE": case "FR": case "NL": case "IT": case "ES":
+            case "CH": case "SE": case "PL": case "PT": case "IE": case "RU":
+                return "EUROPE";
+            case "US": case "CA": case "BR": case "MX": case "AR":
+                return "AMERICAS";
+            case "AU": case "NZ":
+                return "OCEANIA";
+            case "AE":
+                return "MIDDLE_EAST_ASIA";
+            case "TR":
+                return "MIDDLE_EAST_EUROPE";
+            case "ZA":
+                return "AFRICA";
+            default:
+                return "ASIA";
+        }
+    }
+
+    private static String regionGroupTitle(String key) {
+        switch (key) {
+            case "EUROPE": return L.t("Europe", "أوروبا");
+            case "AMERICAS": return L.t("Americas", "الأمريكتان");
+            case "OCEANIA": return L.t("Oceania", "أوقيانوسيا");
+            case "MIDDLE_EAST_ASIA": return L.t("Middle East & Asia", "الشرق الأوسط وآسيا");
+            case "MIDDLE_EAST_EUROPE": return L.t("Middle East & Europe", "الشرق الأوسط وأوروبا");
+            case "AFRICA": return L.t("Africa", "أفريقيا");
+            default: return L.t("Asia", "آسيا");
+        }
+    }
+
     public static void showRegionPicker(
             Context context,
             String selectedCode,
@@ -97,35 +152,36 @@ public final class SmoothPickerSheet {
                 String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
                 List<PickerRow> rows = new ArrayList<>();
                 if (q.isEmpty()) {
-                    rows.add(PickerRow.header("常用热门"));
+                    rows.add(PickerRow.header(L.t("Popular", "الأكثر استخدامًا")));
                     for (RegionCatalog.RegionItem r : allRegions) {
                         if (r.popular) {
                             RegionCatalog.CarrierItem defC = RegionCatalog.getDefaultCarrierForRegion(r.code);
-                            String sub = r.enName + (defC != null ? (" · " + defC.spn + " (" + defC.mccMnc + ")") : "");
-                            rows.add(PickerRow.item(r.code, r.flag, r.zhName, sub, r.code, r));
+                            rows.add(PickerRow.item(r.code, r.flag, localizedRegionName(r),
+                                    regionSubtitle(r, defC), r.code, r));
                         }
                     }
-                    String[] groups = {"亚洲", "欧洲", "美洲", "大洋洲", "中东与亚洲", "中东与欧洲", "非洲"};
+                    String[] groups = {"ASIA", "EUROPE", "AMERICAS", "OCEANIA",
+                            "MIDDLE_EAST_ASIA", "MIDDLE_EAST_EUROPE", "AFRICA"};
                     for (String g : groups) {
                         List<RegionCatalog.RegionItem> bucket = new ArrayList<>();
                         for (RegionCatalog.RegionItem r : allRegions) {
-                            if (!r.popular && g.equals(r.group)) bucket.add(r);
+                            if (!r.popular && g.equals(regionGroupKey(r.code))) bucket.add(r);
                         }
                         if (!bucket.isEmpty()) {
-                            rows.add(PickerRow.header(g));
+                            rows.add(PickerRow.header(regionGroupTitle(g)));
                             for (RegionCatalog.RegionItem r : bucket) {
                                 RegionCatalog.CarrierItem defC = RegionCatalog.getDefaultCarrierForRegion(r.code);
-                                String sub = r.enName + (defC != null ? (" · " + defC.spn + " (" + defC.mccMnc + ")") : "");
-                                rows.add(PickerRow.item(r.code, r.flag, r.zhName, sub, r.code, r));
+                                rows.add(PickerRow.item(r.code, r.flag, localizedRegionName(r),
+                                        regionSubtitle(r, defC), r.code, r));
                             }
                         }
                     }
                 } else {
                     for (RegionCatalog.RegionItem r : allRegions) {
-                        if (r.matches(q)) {
+                        if (regionMatches(r, q)) {
                             RegionCatalog.CarrierItem defC = RegionCatalog.getDefaultCarrierForRegion(r.code);
-                            String sub = r.enName + (defC != null ? (" · " + defC.spn + " (" + defC.mccMnc + ")") : "");
-                            rows.add(PickerRow.item(r.code, r.flag, r.zhName, sub, r.code, r));
+                            rows.add(PickerRow.item(r.code, r.flag, localizedRegionName(r),
+                                    regionSubtitle(r, defC), r.code, r));
                         }
                     }
                 }
@@ -135,8 +191,9 @@ public final class SmoothPickerSheet {
 
         showInternal(
                 context,
-                "国家与地区",
-                "搜索中文、英文或 ISO 代码（如 JP / 日本）",
+                L.t("Countries & Regions", "الدول والمناطق"),
+                L.t("Search by name or ISO code (e.g. JP / Japan)",
+                        "ابحث بالاسم أو رمز ISO (مثل JP / اليابان)"),
                 selectedCode == null ? "" : selectedCode.toUpperCase(Locale.ROOT),
                 popular,
                 builder,
@@ -170,7 +227,12 @@ public final class SmoothPickerSheet {
                         List<RegionCatalog.CarrierItem> match = RegionCatalog.getCarriersForRegion(prefRegion);
                         if (!match.isEmpty()) {
                             RegionCatalog.RegionItem ri = RegionCatalog.findRegion(prefRegion);
-                            String hdr = (ri != null ? (ri.flag + " " + ri.zhName) : prefRegion) + " 推荐运营商";
+                            String hdr = ri != null
+                                    ? L.f("Recommended carriers for %1$s %2$s",
+                                            "المشغّلون الموصى بهم في %1$s %2$s",
+                                            ri.flag, localizedRegionName(ri))
+                                    : L.f("Recommended carriers for %1$s",
+                                            "المشغّلون الموصى بهم في %1$s", prefRegion);
                             rows.add(PickerRow.header(hdr));
                             for (RegionCatalog.CarrierItem c : match) {
                                 rows.add(PickerRow.item(c.spn + "|" + c.mccMnc,
@@ -181,11 +243,11 @@ public final class SmoothPickerSheet {
                             }
                         }
                     }
-                    rows.add(PickerRow.header("全部地区运营商"));
+                    rows.add(PickerRow.header(L.t("Carriers in all regions", "المشغّلون في جميع المناطق")));
                     for (RegionCatalog.CarrierItem c : allCarriers) {
                         if (!prefRegion.isEmpty() && prefRegion.equals(c.regionCode)) continue;
                         RegionCatalog.RegionItem ri = RegionCatalog.findRegion(c.regionCode);
-                        String rName = ri != null ? ri.zhName : c.regionCode;
+                        String rName = ri != null ? localizedRegionName(ri) : c.regionCode;
                         rows.add(PickerRow.item(c.spn + "|" + c.mccMnc,
                                 RegionCatalog.flagForCode(c.regionCode),
                                 c.label,
@@ -195,9 +257,9 @@ public final class SmoothPickerSheet {
                 } else {
                     for (RegionCatalog.CarrierItem c : allCarriers) {
                         RegionCatalog.RegionItem ri = RegionCatalog.findRegion(c.regionCode);
-                        boolean regionMatch = ri != null && ri.matches(q);
+                        boolean regionMatch = ri != null && regionMatches(ri, q);
                         if (c.matches(q) || regionMatch) {
-                            String rName = ri != null ? ri.zhName : c.regionCode;
+                            String rName = ri != null ? localizedRegionName(ri) : c.regionCode;
                             rows.add(PickerRow.item(c.spn + "|" + c.mccMnc,
                                     RegionCatalog.flagForCode(c.regionCode),
                                     c.label,
@@ -212,8 +274,9 @@ public final class SmoothPickerSheet {
 
         showInternal(
                 context,
-                "选择运营商",
-                "搜索运营商名、地区或 MCC/MNC（如 docomo / 44010）",
+                L.t("Choose Carrier", "اختر المشغّل"),
+                L.t("Search carrier, region or MCC/MNC (e.g. docomo / 44010)",
+                        "ابحث عن المشغّل أو المنطقة أو MCC/MNC (مثل docomo / 44010)"),
                 selectedCarrierSpn == null ? "" : selectedCarrierSpn,
                 null,
                 builder,
@@ -250,6 +313,7 @@ public final class SmoothPickerSheet {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         final FrameLayout root = new FrameLayout(context);
+        L.applyDirection(root);
         final View scrim = new View(context);
         scrim.setBackgroundColor(pal.dark ? 0x99000000 : 0x56000000);
         scrim.setAlpha(0f);
@@ -292,7 +356,7 @@ public final class SmoothPickerSheet {
             public void onClick(View v) { dismissWithAnim.run(); }
         });
 
-        // 顶部抓手与苹果标题区
+        // Top grab handle and Apple title area
         LinearLayout handleArea = new LinearLayout(context);
         handleArea.setOrientation(LinearLayout.VERTICAL);
         handleArea.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -312,6 +376,7 @@ public final class SmoothPickerSheet {
 
         TextView titleTv = new TextView(context);
         titleTv.setText(titleText);
+        titleTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         titleTv.setTextSize(20f);
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleTv.setTextColor(pal.textPrimary);
@@ -324,6 +389,7 @@ public final class SmoothPickerSheet {
         closeIv.setImageDrawable(AppleIcons.make(context, AppleIcons.Kind.CLOSE, pal.textSecondary, 15, 2.0f));
         closeBtn.addView(closeIv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        closeBtn.setContentDescription(L.t("Close", "إغلاق"));
         UiKit.attachPressBounce(closeBtn, 0.92f);
         closeBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -333,7 +399,7 @@ public final class SmoothPickerSheet {
         handleArea.addView(titleRow);
         sheet.addView(handleArea);
 
-        // 下拉跟手关闭
+        // Drag down to dismiss
         handleArea.setOnTouchListener(new View.OnTouchListener() {
             float downRawY;
             @Override
@@ -364,16 +430,16 @@ public final class SmoothPickerSheet {
             }
         });
 
-        // iOS 胶囊搜索栏（无边框柔和底色 + 矢量放大镜）
+        // iOS capsule search bar (borderless soft fill + vector magnifier)
         LinearLayout searchWrap = new LinearLayout(context);
         searchWrap.setOrientation(LinearLayout.HORIZONTAL);
         searchWrap.setGravity(Gravity.CENTER_VERTICAL);
         searchWrap.setBackground(UiKit.roundRect(context, pal.dark ? 0xFF262629 : 0xFFEBEBF0, 14, 0, 0));
-        searchWrap.setPadding(UiKit.dp(context, 13), 0, UiKit.dp(context, 10), 0);
+        searchWrap.setPaddingRelative(UiKit.dp(context, 13), 0, UiKit.dp(context, 10), 0);
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(context, 42));
-        swLp.leftMargin = UiKit.dp(context, 18);
-        swLp.rightMargin = UiKit.dp(context, 18);
+        swLp.setMarginStart(UiKit.dp(context, 18));
+        swLp.setMarginEnd(UiKit.dp(context, 18));
         swLp.topMargin = UiKit.dp(context, 4);
         swLp.bottomMargin = UiKit.dp(context, 10);
         sheet.addView(searchWrap, swLp);
@@ -381,11 +447,13 @@ public final class SmoothPickerSheet {
         ImageView searchIv = new ImageView(context);
         searchIv.setImageDrawable(AppleIcons.make(context, AppleIcons.Kind.SEARCH, pal.textHint, 16.5f, 1.9f));
         LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(UiKit.dp(context, 18), UiKit.dp(context, 18));
-        siLp.rightMargin = UiKit.dp(context, 9);
+        siLp.setMarginEnd(UiKit.dp(context, 9));
         searchWrap.addView(searchIv, siLp);
 
         final EditText searchInput = new EditText(context);
         searchInput.setHint(searchHint);
+        searchInput.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        searchInput.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         searchInput.setHintTextColor(pal.textHint);
         searchInput.setTextColor(pal.textPrimary);
         searchInput.setTextSize(14.5f);
@@ -400,6 +468,7 @@ public final class SmoothPickerSheet {
         clrIv.setImageDrawable(AppleIcons.make(context, AppleIcons.Kind.CLOSE, 0xFFFFFFFF, 10.5f, 2.2f));
         clearSearchBtn.addView(clrIv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        clearSearchBtn.setContentDescription(L.t("Clear search", "مسح البحث"));
         clearSearchBtn.setVisibility(View.GONE);
         clearSearchBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -407,7 +476,7 @@ public final class SmoothPickerSheet {
         });
         searchWrap.addView(clearSearchBtn, new LinearLayout.LayoutParams(clrSz, clrSz));
 
-        // 快捷热门地区胶囊栏
+        // Quick popular-region capsule chips
         if (quickPopularChips != null && !quickPopularChips.isEmpty()) {
             HorizontalScrollView hsv = new HorizontalScrollView(context);
             hsv.setHorizontalScrollBarEnabled(false);
@@ -419,7 +488,7 @@ public final class SmoothPickerSheet {
             for (final RegionCatalog.RegionItem pop : quickPopularChips) {
                 boolean active = pop.code.equalsIgnoreCase(selectedKey);
                 TextView chip = new TextView(context);
-                chip.setText(pop.flag + " " + pop.zhName);
+                chip.setText(pop.flag + " " + localizedRegionName(pop));
                 chip.setTextSize(13f);
                 chip.setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
                 chip.setTextColor(active ? 0xFFFFFFFF : pal.textPrimary);
@@ -433,7 +502,7 @@ public final class SmoothPickerSheet {
                         active ? 0f : 0.6f));
                 LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                cLp.rightMargin = UiKit.dp(context, 8);
+                cLp.setMarginEnd(UiKit.dp(context, 8));
                 UiKit.attachPressBounce(chip, 0.94f);
                 chip.setOnClickListener(new View.OnClickListener() {
                     @Override
@@ -450,7 +519,7 @@ public final class SmoothPickerSheet {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
-        // 核心弹性滚动列表（柔和克制的苹果级视口景深与橡胶回弹）
+        // Core elastic scrolling list (restrained Apple-style depth + rubber bounce)
         final List<PickerRow> rows = new ArrayList<>(rowBuilder.build(""));
         final ElasticListView listView = new ElasticListView(context);
         listView.setDivider(null);
@@ -460,6 +529,17 @@ public final class SmoothPickerSheet {
         listView.setSelector(new ColorDrawable(Color.TRANSPARENT));
         listView.setPadding(UiKit.dp(context, 16), UiKit.dp(context, 2), UiKit.dp(context, 16), UiKit.dp(context, 30));
         listView.setFriction(0.0082f);
+
+        final TextView emptyTv = new TextView(context);
+        emptyTv.setText(L.t("No results found", "لا توجد نتائج"));
+        emptyTv.setTextSize(14.5f);
+        emptyTv.setTextColor(pal.textSecondary);
+        emptyTv.setGravity(Gravity.CENTER);
+        emptyTv.setPadding(UiKit.dp(context, 24), UiKit.dp(context, 28),
+                UiKit.dp(context, 24), UiKit.dp(context, 28));
+        emptyTv.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
+        sheet.addView(emptyTv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final long openTimeMs = System.currentTimeMillis();
         final BaseAdapter adapter = new BaseAdapter() {
@@ -485,6 +565,7 @@ public final class SmoothPickerSheet {
                         hdr.setPadding(UiKit.dp(context, 10), UiKit.dp(context, 14), UiKit.dp(context, 10), UiKit.dp(context, 6));
                     }
                     hdr.setText(row.headerTitle);
+                    hdr.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
                     hdr.setScaleX(1f);
                     hdr.setScaleY(1f);
                     hdr.setAlpha(1f);
@@ -513,16 +594,18 @@ public final class SmoothPickerSheet {
                     LinearLayout texts = new LinearLayout(context);
                     texts.setOrientation(LinearLayout.VERTICAL);
                     LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                    tLp.leftMargin = UiKit.dp(context, 13);
-                    tLp.rightMargin = UiKit.dp(context, 8);
+                    tLp.setMarginStart(UiKit.dp(context, 13));
+                    tLp.setMarginEnd(UiKit.dp(context, 8));
                     card.addView(texts, tLp);
 
                     TextView mainTv = new TextView(context);
+                    mainTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
                     mainTv.setTextSize(15.5f);
                     mainTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                     texts.addView(mainTv);
 
                     TextView subTv = new TextView(context);
+                    subTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
                     subTv.setTextSize(12f);
                     subTv.setTextColor(pal.textSecondary);
                     subTv.setSingleLine(true);
@@ -540,7 +623,7 @@ public final class SmoothPickerSheet {
                     ImageView checkIv = new ImageView(context);
                     checkIv.setImageDrawable(AppleIcons.make(context, AppleIcons.Kind.CHECK, pal.accent, 17, 2.3f));
                     LinearLayout.LayoutParams ckLp = new LinearLayout.LayoutParams(UiKit.dp(context, 19), UiKit.dp(context, 19));
-                    ckLp.leftMargin = UiKit.dp(context, 8);
+                    ckLp.setMarginStart(UiKit.dp(context, 8));
                     card.addView(checkIv, ckLp);
 
                     h = new ItemHolder(wrapper, card, flagTv, mainTv, subTv, badgeTv, checkIv);
@@ -615,6 +698,7 @@ public final class SmoothPickerSheet {
                 clearSearchBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
                 rows.clear();
                 rows.addAll(rowBuilder.build(q));
+                emptyTv.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
                 adapter.notifyDataSetChanged();
                 listView.post(new Runnable() {
                     @Override
@@ -668,7 +752,7 @@ public final class SmoothPickerSheet {
         }
     }
 
-    /** 柔和克制的苹果级弹性滚轮列表（轻柔景深缩放 + 物理橡胶过冲回弹） */
+    /** Restrained Apple-style elastic list (gentle depth scaling + rubber overshoot). */
     private static final class ElasticListView extends ListView {
         private float lastY = 0f;
         private float overDragY = 0f;

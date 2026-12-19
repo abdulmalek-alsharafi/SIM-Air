@@ -3,6 +3,7 @@ package com.simair.app.core;
 import android.os.IBinder;
 import android.os.PersistableBundle;
 import android.telephony.SubscriptionInfo;
+import com.simair.app.i18n.L;
 import com.simair.app.model.SimAuditInfo;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -10,19 +11,23 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 原始 SIM 参数防污染解析器与双步还原配置生成器（纯基础依赖，可在宿主进程与 RootMain UID 0 进程共用）。
+ * Pollution-proof resolver of original SIM values and builder of the
+ * two-step restore configs (plain dependencies only, shared by the host
+ * process and the RootMain UID 0 process).
  *
- * 解决 AOSP 10–17（含 HyperOS / ColorOS / OriginOS）两大底层还原痛点：
- * 1) UiccProfile.handleSimCountryIsoOverride() 在 sim_country_iso_override_string 为空时直接跳过，
- *    导致仅清空 CarrierConfig(null) 后 simCountryIso 永远卡在伪装国家码；
- * 2) UiccProfile.handleCarrierNameOverride() 在清空后遇到带 EF_SPN 的 SIM 卡也不会回写 simOperatorName。
+ * Works around two AOSP 10-17 (incl. HyperOS / ColorOS / OriginOS) restore
+ * traps: 1) UiccProfile.handleSimCountryIsoOverride() skips entirely when
+ * sim_country_iso_override_string is empty, so merely clearing
+ * CarrierConfig(null) leaves simCountryIso stuck on the spoofed country;
+ * 2) UiccProfile.handleCarrierNameOverride() does not write simOperatorName
+ * back for SIMs carrying EF_SPN after a clear.
  */
 public final class SimOriginResolver {
 
     public static final class ResetTarget {
         public final String restoreOp;          // e.g. "46001"
         public final String restoreIso;         // lowercase 2-letter e.g. "cn"
-        public final String restoreName;        // e.g. "小米移动" / "中国广电" / "中国联通"
+        public final String restoreName;        // original carrier name to write back
         public final String restorePnnName;     // e.g. original network / PNN display name
         public final String restoreDisplayName; // exact original SIM display name (avoids AOSP reverting to "China Unicom")
         public final String iccid;              // optional physical ICCID (for Root orphan XML cleanup)
@@ -60,7 +65,7 @@ public final class SimOriginResolver {
 
     private static final Map<String, String> MCC_TO_ISO = new HashMap<>();
     static {
-        // 亚太 / 热门
+        // Asia-Pacific / popular
         MCC_TO_ISO.put("460", "cn");
         MCC_TO_ISO.put("461", "cn");
         MCC_TO_ISO.put("454", "hk");
@@ -81,7 +86,7 @@ public final class SimOriginResolver {
         MCC_TO_ISO.put("424", "ae");
         MCC_TO_ISO.put("420", "sa");
         MCC_TO_ISO.put("286", "tr");
-        // 北美 / 大洋洲 / 拉美 / 非洲
+        // North America / Oceania / Latin America / Africa
         MCC_TO_ISO.put("310", "us");
         MCC_TO_ISO.put("311", "us");
         MCC_TO_ISO.put("312", "us");
@@ -96,7 +101,7 @@ public final class SimOriginResolver {
         MCC_TO_ISO.put("334", "mx");
         MCC_TO_ISO.put("722", "ar");
         MCC_TO_ISO.put("655", "za");
-        // 欧洲
+        // Europe
         MCC_TO_ISO.put("234", "gb");
         MCC_TO_ISO.put("235", "gb");
         MCC_TO_ISO.put("262", "de");
@@ -123,8 +128,9 @@ public final class SimOriginResolver {
     private SimOriginResolver() {}
 
     /**
-     * 将 MCC（3 位）或 MCC+MNC（5~6 位）转换为 2 位小写 ISO 国家码。
-     * 优先反射 AOSP 原生 MccTable.countryCodeForMcc，失败时回退内置全球表。
+     * Converts an MCC (3 digits) or MCC+MNC (5-6 digits) to a lowercase
+     * 2-letter ISO country code. Prefers AOSP MccTable.countryCodeForMcc
+     * via reflection, falls back to the built-in table.
      */
     public static String mccToIso(String mccOrPlmn) {
         String s = safe(mccOrPlmn);
@@ -153,7 +159,7 @@ public final class SimOriginResolver {
         return mapped != null ? mapped : "";
     }
 
-    /** 根据 MCC 判断标准 MNC 位数（北美/墨西哥等 3 位 MNC 返回 3，其余默认 2） */
+    /** Standard MNC length for an MCC (3 for North America/Mexico etc., else 2). */
     public static int mncLengthForMcc(String mcc) {
         String s = safe(mcc);
         if (s.length() < 3) return 2;
@@ -180,23 +186,27 @@ public final class SimOriginResolver {
         return 2;
     }
 
-    /** 根据常见 PLMN 提供保底运营商名称（仅当备份缺失且无法读取原名称时兜底） */
+    /** Fallback carrier name for common PLMNs (only when no backup/original name is readable).
+     * The CN names below are the carriers' real original SPN values: they are
+     * written back to the system as the restored original value and compared
+     * against recorded names, so they must stay byte-identical (kept as
+     * unicode escapes) and must NOT be localized. */
     public static String fallbackCarrierNameForPlmn(String plmn) {
         String p = safe(plmn);
         if (p.equals("46000") || p.equals("46002") || p.equals("46004") || p.equals("46007") || p.equals("46008")) {
-            return "中国移动";
+            return "\u4e2d\u56fd\u79fb\u52a8"; // China Mobile (original SPN value)
         }
         if (p.equals("46001") || p.equals("46006") || p.equals("46009")) {
-            return "中国联通";
+            return "\u4e2d\u56fd\u8054\u901a"; // China Unicom (original SPN value)
         }
         if (p.equals("46003") || p.equals("46005") || p.equals("46011")) {
-            return "中国电信";
+            return "\u4e2d\u56fd\u7535\u4fe1"; // China Telecom (original SPN value)
         }
         if (p.equals("46015")) {
-            return "中国广电";
+            return "\u4e2d\u56fd\u5e7f\u7535"; // China Broadnet (original SPN value)
         }
         if (p.equals("46020")) {
-            return "中国铁通";
+            return "\u4e2d\u56fd\u94c1\u901a"; // China Tietong (original SPN value)
         }
         if (p.equals("310260") || p.equals("310240")) return "T-Mobile";
         if (p.equals("310410")) return "AT&T";
@@ -218,7 +228,7 @@ public final class SimOriginResolver {
         return "";
     }
 
-    /** 判断某运营商名/卡槽名是否明显与 CN 物理卡冲突（用于拦截旧版残留的伪装名称） */
+    /** Whether a carrier/slot name clearly conflicts with a physical CN SIM (blocks legacy spoof residue). */
     public static boolean looksLikeForeignCarrierForCn(String name) {
         String low = safe(name).toLowerCase(Locale.ROOT);
         if (low.isEmpty()) return false;
@@ -230,8 +240,9 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 判断是否为 AOSP / CarrierId 默认的英文四大运营商兜底名（如 China Unicom）。
-     * 当用户使用虚拟运营商（如小米移动、蜗牛移动等）或自定义卡槽名时，进入应用记录下的真实原名优先级高于此类通用英文名。
+     * Whether this is an AOSP / CarrierId generic English big-four fallback
+     * name (e.g. China Unicom). For MVNO or custom slot names, the real
+     * original name recorded on entry outranks such generic names.
      */
     public static boolean isGenericEnglishCarrierName(String name) {
         String low = safe(name).toLowerCase(Locale.ROOT);
@@ -243,8 +254,9 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 读取物理 SIM 卡在 SubscriptionInfo 中登记的原始 MCC+MNC（该值在 SIM_STATE_LOADED 时写入，
-     * 不会被 CarrierConfig.overrideConfig 或 setCarrierTestOverride 污染）。
+     * Reads the physical SIM's original MCC+MNC from SubscriptionInfo
+     * (written at SIM_STATE_LOADED; never polluted by
+     * CarrierConfig.overrideConfig or setCarrierTestOverride).
      */
     public static String extractMccMncFromSubInfo(SubscriptionInfo subInfo) {
         if (subInfo == null) return "";
@@ -262,7 +274,7 @@ public final class SimOriginResolver {
             if (mcc != null && mnc != null && mcc.matches("\\d{3}") && mnc.matches("\\d{2,3}")) {
                 return mcc + mnc;
             }
-            // Android 8–9 (API 26–28) 兜底：使用 getMcc() / getMnc() 整型接口并按 MCC 规范补零
+            // Android 8-9 (API 26-28) fallback: int getMcc()/getMnc(), zero-padded per MCC rules
             int iMcc = subInfo.getMcc();
             int iMnc = subInfo.getMnc();
             if (iMcc >= 100 && iMcc <= 999 && iMnc >= 0 && iMnc <= 999) {
@@ -288,7 +300,8 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 规范化 ICCID（去除空白与尾部填充字符 F/f），兼容 19 位与 20 位尾 F 两种 SIM 读法。
+     * Normalizes an ICCID (trims space and trailing F/f padding), covering
+     * both the 19-digit and 20-digit-with-F readings.
      */
     public static String normalizeIccid(String iccid) {
         String s = safe(iccid);
@@ -306,8 +319,9 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 通过 IPhoneSubInfo 直读物理 SIM 的真实 ICCID（解决 Android 11–15 / ColorOS 15 下
-     * SubscriptionInfo.getIccId() 返回空串导致持久化 XML 清理跳过的问题）。
+     * Reads the physical SIM's real ICCID via IPhoneSubInfo (on Android
+     * 11-15 / ColorOS 15, SubscriptionInfo.getIccId() returns empty, which
+     * used to skip the persisted-XML cleanup).
      */
     public static String queryRealIccid(int subId, IBinder rawIsubInfoBinder, String[] callingPackages) {
         if (subId <= 0 || rawIsubInfoBinder == null) return "";
@@ -343,8 +357,10 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 通过 IPhoneSubInfo 尝试读取物理 SIM 的真实 IMSI（因为掩埋时始终传入 imsi=null，
-     * IccRecords.getIMSI() 永远返回真实物理卡 IMSI，可用于无备份时精准反推原 MCC/MNC 与原国家码）。
+     * Tries to read the physical SIM's real IMSI via IPhoneSubInfo (stealth
+     * always passes imsi=null, so IccRecords.getIMSI() always returns the
+     * real hardware IMSI, from which the original MCC/MNC and country code
+     * can be derived exactly even without a backup).
      */
     public static String queryRealImsi(int subId, IBinder rawIsubInfoBinder, String[] callingPackages) {
         if (subId <= 0 || rawIsubInfoBinder == null) return "";
@@ -380,12 +396,15 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 综合真实物理 IMSI、SubscriptionInfo MCC/MNC、本地原始快照与当前网络信息，
-     * 解析出保证干净、未受伪装污染的还原目标参数。
+     * Resolves clean, unpolluted restore-target values from the real
+     * physical IMSI, SubscriptionInfo MCC/MNC, the local origin snapshot
+     * and current network info.
      *
-     * 权威优先级：
-     * 1) 真实物理 IMSI（因掩埋时始终传 imsi=null，IccRecords.getIMSI() 永远是硬件原卡 IMSI，绝不会被伪装或旧版脏备份污染）；
-     * 2) 仅在极端 ROM 拦截 IMSI 读取时，降级到 SubscriptionInfo / 本地干净备份 / 基站兜底，并严格过滤历史脏备份。
+     * Authority order: 1) the real physical IMSI (stealth always passes
+     * imsi=null, so IccRecords.getIMSI() is always the hardware IMSI and
+     * can never be polluted by spoofing or a dirty legacy backup);
+     * 2) only when a ROM blocks IMSI reads, fall back to SubscriptionInfo /
+     * clean local backup / cell info, strictly filtering dirty backups.
      */
     public static ResetTarget resolveForReset(
             String backupOp,
@@ -445,7 +464,8 @@ public final class SimOriginResolver {
 
         boolean hasRealImsi = imsi.length() >= 5 && imsi.substring(0, 5).matches("\\d{5}");
 
-        // 1. 解析真实原始 MCC/MNC（物理 IMSI 最高权威，彻底杜绝旧版被 44010/JP 污染的备份把卡拉向日本）
+        // 1. Resolve the real original MCC/MNC (physical IMSI is the top authority;
+        //    a legacy backup polluted with 44010/JP must never pull the SIM to Japan)
         String restoreOp = "";
         String opSrc = "";
 
@@ -473,7 +493,7 @@ public final class SimOriginResolver {
                 opSrc = "IMSI";
             }
         } else {
-            // 降级路径（无 IMSI 时）：不再用 subMccMnc.equals(bOp) 放行双双被污染的 44010
+            // Fallback path (no IMSI): subMccMnc.equals(bOp) no longer waves through a doubly-polluted 44010
             if (isValidPlmn(subMccMnc) && (lMcc.isEmpty() || !subMccMnc.equals(lMcc))) {
                 restoreOp = subMccMnc;
                 opSrc = "SubscriptionInfo";
@@ -500,7 +520,7 @@ public final class SimOriginResolver {
             }
         }
 
-        // 2. 解析真实原始 2 位小写国家码（如 "cn" / "us"）
+        // 2. Resolve the real original lowercase 2-letter country code (e.g. "cn" / "us")
         String mccDerivedIso = mccToIso(restoreOp);
         if (mccDerivedIso.isEmpty() && hasRealImsi) {
             mccDerivedIso = mccToIso(imsi.substring(0, 3));
@@ -530,7 +550,8 @@ public final class SimOriginResolver {
             isoSrc = "BackupRaw";
         }
 
-        // 判定本地旧备份是否与真实物理卡一致（若旧备份曾被 44010/JP 污染，则其 name/disp 必须一并抛弃）
+        // Is the legacy backup consistent with the physical SIM? (If it was polluted
+        // with 44010/JP, its name/disp must be discarded too.)
         boolean backupOpConsistent = bOp.isEmpty() || restoreOp.isEmpty()
                 || (bOp.length() >= 3 && restoreOp.length() >= 3
                 && bOp.substring(0, 3).equals(restoreOp.substring(0, 3)));
@@ -539,7 +560,8 @@ public final class SimOriginResolver {
         boolean backupTrusted = backupOpConsistent && backupIsoConsistent;
         boolean sameMccAsNet = restoreOp.length() >= 3 && beforeNetOp.length() >= 3
                 && restoreOp.substring(0, 3).equals(beforeNetOp.substring(0, 3));
-        // 3. 解析真实原始 SIM 运营商名称（严格优先保留进入应用时记录的非四大运营商/MVNO/自定义原名，绝不轻易退化为 China Unicom）
+        // 3. Resolve the real original SIM carrier name (strictly prefer the recorded
+        //    non-big-four / MVNO / custom original; never degrade to China Unicom lightly)
         String plmnFallbackName = fallbackCarrierNameForPlmn(restoreOp);
         String cleanBName = isCleanOrigName(bName, backupTrusted, restoreIso, lCar, plmnFallbackName, hasRealImsi, bOp, imsi) ? bName : "";
         String cleanBDisp = isCleanOrigName(bDisp, backupTrusted, restoreIso, lCar, plmnFallbackName, hasRealImsi, bOp, imsi) ? bDisp : "";
@@ -547,7 +569,8 @@ public final class SimOriginResolver {
         String cleanBNet = isCleanOrigName(bNetName, backupTrusted, restoreIso, lCar, plmnFallbackName, hasRealImsi, bOp, imsi) ? bNetName : "";
         String cleanBCid = isCleanOrigName(bCidName, backupTrusted, restoreIso, lCar, plmnFallbackName, hasRealImsi, bOp, imsi) ? bCidName : "";
 
-        // 优先挑选最真实具体的原始名称（若某字段是通用英文 "China Unicom"，但卡槽/网络/Subscription 记录了真实非四大名称，优先后者）
+        // Prefer the most specific real original name (if one field is the generic
+        // "China Unicom" but slot/network/Subscription recorded a real name, use that)
         String restoreName = pickBestRecordedName(cleanBName, cleanBSubCar, cleanBNet, cleanBDisp, cleanBCid);
         if (restoreName.isEmpty()) {
             if (sameMccAsNet && !beforeNetName.isEmpty()
@@ -560,11 +583,12 @@ public final class SimOriginResolver {
             }
         }
 
-        // PNN 原始网络显示名：优先使用记录下的真实网络显示名，其次 restoreName
+        // PNN original network display name: recorded network name first, else restoreName
         String restorePnnName = !cleanBNet.isEmpty() ? cleanBNet : restoreName;
 
-        // 4. 解析真实卡槽显示名：优先使用进入应用时记录的原始卡槽名 / 原始运营商名；
-        //    若所有原名缺失则用 restoreName 兜底，避免传空串 "" 导致系统回退成英文 "China Unicom"
+        // 4. Resolve the real slot display name: recorded original slot/carrier name first;
+        //    if every original name is missing, fall back to restoreName instead of an
+        //    empty string, which would make the system revert to "China Unicom"
         String restoreDisplayName = pickBestRecordedName(cleanBDisp, cleanBSubCar, cleanBName, cleanBNet, cleanBCid);
         if (restoreDisplayName.isEmpty()) {
             restoreDisplayName = restoreName;
@@ -572,7 +596,7 @@ public final class SimOriginResolver {
 
         String hint = "op=" + (restoreOp.isEmpty() ? "—" : restoreOp + "[" + opSrc + "]")
                 + " iso=" + (restoreIso.isEmpty() ? "—" : restoreIso + "[" + isoSrc + "]")
-                + (backupTrusted ? "" : " (已拦截旧脏备份)");
+                + (backupTrusted ? "" : L.t(" (blocked a dirty legacy backup)", " (تم حظر نسخة احتياطية قديمة ملوثة)"));
         return new ResetTarget(restoreOp, restoreIso, restoreName, restorePnnName, restoreDisplayName, iccid, hint);
     }
 
@@ -589,7 +613,7 @@ public final class SimOriginResolver {
         if (!backupTrusted || candidate == null || candidate.isEmpty()) return false;
         if ("cn".equals(restoreIso) && looksLikeForeignCarrierForCn(candidate)) return false;
         if (!lastCar.isEmpty() && candidate.equalsIgnoreCase(lastCar)) {
-            // 仅当该名称本身就是此物理卡的已知运营商/确认一致时放行，否则视为伪装残留
+            // Allow only when the name is this physical SIM's known/confirmed carrier; else spoof residue
             boolean matchesPlmn = !plmnFallbackName.isEmpty() && candidate.equalsIgnoreCase(plmnFallbackName);
             boolean matchesImsi = hasRealImsi && isValidPlmn(bOp) && imsi.startsWith(bOp);
             return matchesPlmn || matchesImsi;
@@ -599,13 +623,13 @@ public final class SimOriginResolver {
 
     private static String pickBestRecordedName(String... candidates) {
         if (candidates == null) return "";
-        // 第一轮：优先非通用英文名（保留中文名、MVNO 虚拟运营商名、自定义卡名）
+        // First pass: prefer non-generic-English names (native names, MVNO names, custom slot names)
         for (String c : candidates) {
             if (c != null && !c.isEmpty() && !isGenericEnglishCarrierName(c)) {
                 return c;
             }
         }
-        // 第二轮：若所有记录字段均为空或仅存英文通用名，则取首个非空项
+        // Second pass: if every recorded field is empty or generic-English only, take the first non-empty
         for (String c : candidates) {
             if (c != null && !c.isEmpty()) {
                 return c;
@@ -615,10 +639,12 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 构造第 3A 步「短时原值回写脉冲」Bundle（务必以 persistent=false 下发，绝不落盘）：
-     * 驱动 com.android.phone 进程内的 UiccProfile.handleSimCountryIsoOverride() 与
-     * handleCarrierNameOverride() 主动将系统属性 gsm.sim.operator.iso-country /
-     * gsm.sim.operator.alpha 与 SubscriptionManagerService.countryIso 全部写回真实原值。
+     * Builds the step-3A "short original-value write-back pulse" Bundle
+     * (always sent with persistent=false, never persisted): drives
+     * UiccProfile.handleSimCountryIsoOverride() and
+     * handleCarrierNameOverride() in com.android.phone to write
+     * gsm.sim.operator.iso-country / gsm.sim.operator.alpha and
+     * SubscriptionManagerService.countryIso back to the real originals.
      */
     public static PersistableBundle buildRestorePulseConfig(String restoreIso, String restoreName) {
         PersistableBundle pb = new PersistableBundle();
@@ -633,10 +659,12 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 两阶段运行时对冲 · 阶段 1（回写驱动包）：
-     * 当系统阻止 persistent=true 导致 mPersistentOverrideConfigs 滞留内存时，先以更高优先级的
-     * mOverrideConfigs(persistent=false) 强制清空所有伪装键，并同步驱动 UiccProfile 将
-     * gsm.sim.operator.iso-country 与 gsm.sim.operator.alpha 写回真实原值。
+     * Two-stage runtime neutralization, stage 1 (write-back driver bundle):
+     * when the system blocks persistent=true and mPersistentOverrideConfigs
+     * lingers in memory, first force-clear every spoof key via the
+     * higher-priority mOverrideConfigs (persistent=false) while driving
+     * UiccProfile to write gsm.sim.operator.iso-country and
+     * gsm.sim.operator.alpha back to the real original values.
      */
     public static PersistableBundle buildNeutralizeWritebackConfig(String restoreIso, String restoreName) {
         PersistableBundle pb = buildCleanNeutralizeConfig();
@@ -652,10 +680,12 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 两阶段运行时对冲 · 阶段 2（纯净默认值对冲包）：
-     * 在阶段 1 已将系统属性写回真实原值后，用 AOSP 默认空值（sim_country_iso_override_string=""、
-     * carrier_name_override_bool=false）覆盖掉底层滞留的 mPersistentOverrideConfigs，
-     * 使 CarrierConfigManager.getConfigForSubId() 与 UiccProfile 均回归纯净未覆写状态。
+     * Two-stage runtime neutralization, stage 2 (clean-defaults bundle):
+     * after stage 1 wrote the system properties back, override the lingering
+     * mPersistentOverrideConfigs with AOSP default empty values
+     * (sim_country_iso_override_string="", carrier_name_override_bool=false)
+     * so CarrierConfigManager.getConfigForSubId() and UiccProfile both
+     * return to a clean, un-overridden state.
      */
     public static PersistableBundle buildCleanNeutralizeConfig() {
         PersistableBundle pb = new PersistableBundle();
@@ -681,7 +711,8 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 兼容旧入口：返回含原值 ISO 的运行时对冲包（在纯净空值被个别 OEM 回弹时作为兜底）。
+     * Legacy entry point: neutralization bundle carrying the original ISO
+     * (fallback when a clean empty value rebounds on some OEM builds).
      */
     public static PersistableBundle buildNeutralizePersistentConfig(String restoreIso, String restoreName) {
         PersistableBundle pb = buildCleanNeutralizeConfig();
@@ -691,7 +722,8 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 检测 CarrierConfig 中是否仍残留伪装键（包括 ISO、运营商名、PLMN/PNN 覆盖与防漫游键）。
+     * Whether CarrierConfig still holds spoof keys (ISO, carrier name,
+     * PLMN/PNN overrides, anti-roaming keys).
      */
     public static boolean hasSpoofedCarrierConfig(PersistableBundle cfg, String restoreIso, String restoreName) {
         if (cfg == null) return false;
@@ -716,7 +748,8 @@ public final class SimOriginResolver {
     }
 
     /**
-     * 判断当前回读的 SIM 运营商名称是否仍滞留在伪装名（如国内卡仍显示 NTT docomo）。
+     * Whether the read-back SIM carrier name is still stuck on the spoofed
+     * name (e.g. a domestic SIM still showing NTT docomo).
      */
     public static boolean isStuckSpoofedSimName(
             String currentSimName,

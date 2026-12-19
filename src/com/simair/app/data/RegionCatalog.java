@@ -1,5 +1,6 @@
 package com.simair.app.data;
 
+import com.simair.app.i18n.L;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -9,46 +10,62 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 国家/地区与运营商结构化目录：包含国旗、中英文名、ISO 码、热门分组、以及运营商真实 MCC+MNC。
+ * Structured country/region and carrier catalog: flags, Arabic and English
+ * names, ISO codes, popular groupings, and real carrier MCC+MNC values.
+ * English is the base language; Arabic names are shown when Arabic is active.
  */
 public final class RegionCatalog {
 
     public static final class RegionItem {
         public final String code;        // 2-letter uppercase ISO, e.g. "JP"
-        public final String zhName;      // e.g. "日本"
-        public final String enName;      // e.g. "Japan"
-        public final String flag;        // e.g. "🇯🇵"
-        public final String group;       // e.g. "亚洲热门", "欧美地区", ...
-        public final boolean popular;    // 快捷热门胶囊展示
+        public final String arName;      // Arabic name, e.g. "اليابان"
+        public final String enName;      // English name, e.g. "Japan"
+        public final String flag;        // flag emoji for the region
+        public final String group;       // English group name (stable key), e.g. "Asia"
+        public final String groupAr;     // Arabic group name, e.g. "آسيا"
+        public final boolean popular;    // shown as a quick-pick popular chip
 
-        public RegionItem(String code, String zhName, String enName, String flag, String group, boolean popular) {
+        public RegionItem(String code, String arName, String enName, String flag,
+                          String group, String groupAr, boolean popular) {
             this.code = code;
-            this.zhName = zhName;
+            this.arName = arName;
             this.enName = enName;
             this.flag = flag;
             this.group = group;
+            this.groupAr = groupAr;
             this.popular = popular;
         }
 
+        /** Region name in the active language (Arabic or English base). */
+        public String displayName() {
+            return L.isArabic() ? arName : enName;
+        }
+
         public String displayTitle() {
-            return flag + "  " + zhName;
+            return flag + "  " + displayName();
+        }
+
+        /** Group header in the active language (Arabic or English base). */
+        public String groupTitle() {
+            return L.t(group, groupAr);
         }
 
         public boolean matches(String queryLower) {
             if (queryLower == null || queryLower.isEmpty()) return true;
             return code.toLowerCase(Locale.ROOT).contains(queryLower)
-                    || zhName.toLowerCase(Locale.ROOT).contains(queryLower)
+                    || arName.toLowerCase(Locale.ROOT).contains(queryLower)
                     || enName.toLowerCase(Locale.ROOT).contains(queryLower)
-                    || group.toLowerCase(Locale.ROOT).contains(queryLower);
+                    || group.toLowerCase(Locale.ROOT).contains(queryLower)
+                    || groupAr.toLowerCase(Locale.ROOT).contains(queryLower);
         }
     }
 
     public static final class CarrierItem {
         public final String regionCode;  // "JP"
-        public final String label;       // 中文/展示名，如 "NTT docomo"
-        public final String spn;         // 写入系统的运营商完整名，如 "NTT docomo"
-        public final String shortName;   // 写入 PNN 短名，如 "docomo"
-        public final String mccMnc;      // 标准 MCC+MNC，如 "44010"
+        public final String label;       // display label (Latin brand name), e.g. "NTT docomo"
+        public final String spn;         // full carrier name written to the system, e.g. "NTT docomo"
+        public final String shortName;   // short PNN name written to the system, e.g. "docomo"
+        public final String mccMnc;      // standard MCC+MNC, e.g. "44010"
 
         public CarrierItem(String regionCode, String label, String spn, String shortName, String mccMnc) {
             this.regionCode = regionCode;
@@ -69,45 +86,45 @@ public final class RegionCatalog {
     }
 
     private static final List<RegionItem> REGIONS = Collections.unmodifiableList(Arrays.asList(
-            // 热门优先
-            new RegionItem("JP", "日本", "Japan", "\uD83C\uDDEF\uD83C\uDDF5", "亚洲", true),
-            new RegionItem("US", "美国", "United States", "\uD83C\uDDFA\uD83C\uDDF8", "美洲", true),
-            new RegionItem("GB", "英国", "United Kingdom", "\uD83C\uDDEC\uD83C\uDDE7", "欧洲", true),
-            new RegionItem("TW", "中国台湾", "Taiwan", "\uD83C\uDDF9\uD83C\uDDFC", "亚洲", true),
-            new RegionItem("SG", "新加坡", "Singapore", "\uD83C\uDDF8\uD83C\uDDEC", "亚洲", true),
-            new RegionItem("KR", "韩国", "South Korea", "\uD83C\uDDF0\uD83C\uDDF7", "亚洲", true),
-            new RegionItem("HK", "中国香港", "Hong Kong", "\uD83C\uDDED\uD83C\uDDF0", "亚洲", true),
-            // 亚洲其他
-            new RegionItem("MY", "马来西亚", "Malaysia", "\uD83C\uDDF2\uD83C\uDDFE", "亚洲", false),
-            new RegionItem("TH", "泰国", "Thailand", "\uD83C\uDDF9\uD83C\uDDED", "亚洲", false),
-            new RegionItem("VN", "越南", "Vietnam", "\uD83C\uDDFB\uD83C\uDDF3", "亚洲", false),
-            new RegionItem("ID", "印度尼西亚", "Indonesia", "\uD83C\uDDEE\uD83C\uDDE9", "亚洲", false),
-            new RegionItem("PH", "菲律宾", "Philippines", "\uD83C\uDDF5\uD83C\uDDED", "亚洲", false),
-            new RegionItem("MO", "中国澳门", "Macau", "\uD83C\uDDF2\uD83C\uDDF4", "亚洲", false),
-            new RegionItem("AE", "阿联酋", "UAE", "\uD83C\uDDE6\uD83C\uDDEA", "中东与亚洲", false),
-            new RegionItem("IN", "印度", "India", "\uD83C\uDDEE\uD83C\uDDF3", "亚洲", false),
-            new RegionItem("TR", "土耳其", "Turkey", "\uD83C\uDDF9\uD83C\uDDF7", "中东与欧洲", false),
-            // 欧洲
-            new RegionItem("DE", "德国", "Germany", "\uD83C\uDDE9\uD83C\uDDEA", "欧洲", false),
-            new RegionItem("FR", "法国", "France", "\uD83C\uDDEB\uD83C\uDDF7", "欧洲", false),
-            new RegionItem("NL", "荷兰", "Netherlands", "\uD83C\uDDF3\uD83C\uDDF1", "欧洲", false),
-            new RegionItem("IT", "意大利", "Italy", "\uD83C\uDDEE\uD83C\uDDF9", "欧洲", false),
-            new RegionItem("ES", "西班牙", "Spain", "\uD83C\uDDEA\uD83C\uDDF8", "欧洲", false),
-            new RegionItem("CH", "瑞士", "Switzerland", "\uD83C\uDDE8\uD83C\uDDED", "欧洲", false),
-            new RegionItem("SE", "瑞典", "Sweden", "\uD83C\uDDF8\uD83C\uDDEA", "欧洲", false),
-            new RegionItem("PL", "波兰", "Poland", "\uD83C\uDDF5\uD83C\uDDF1", "欧洲", false),
-            new RegionItem("PT", "葡萄牙", "Portugal", "\uD83C\uDDF5\uD83C\uDDF9", "欧洲", false),
-            new RegionItem("IE", "爱尔兰", "Ireland", "\uD83C\uDDEE\uD83C\uDDEA", "欧洲", false),
-            new RegionItem("RU", "俄罗斯", "Russia", "\uD83C\uDDF7\uD83C\uDDFA", "欧洲", false),
-            // 美洲与大洋洲
-            new RegionItem("CA", "加拿大", "Canada", "\uD83C\uDDE8\uD83C\uDDE6", "美洲", false),
-            new RegionItem("AU", "澳大利亚", "Australia", "\uD83C\uDDE6\uD83C\uDDFA", "大洋洲", false),
-            new RegionItem("NZ", "新西兰", "New Zealand", "\uD83C\uDDF3\uD83C\uDDFF", "大洋洲", false),
-            new RegionItem("BR", "巴西", "Brazil", "\uD83C\uDDE7\uD83C\uDDF7", "美洲", false),
-            new RegionItem("MX", "墨西哥", "Mexico", "\uD83C\uDDF2\uD83C\uDDFD", "美洲", false),
-            new RegionItem("AR", "阿根廷", "Argentina", "\uD83C\uDDE6\uD83C\uDDF7", "美洲", false),
-            new RegionItem("ZA", "南非", "South Africa", "\uD83C\uDDFF\uD83C\uDDE6", "非洲", false),
-            new RegionItem("CN", "中国大陆", "China", "\uD83C\uDDE8\uD83C\uDDF3", "亚洲", false)
+            // Popular first
+            new RegionItem("JP", "اليابان", "Japan", "\uD83C\uDDEF\uD83C\uDDF5", "Asia", "آسيا", true),
+            new RegionItem("US", "الولايات المتحدة", "United States", "\uD83C\uDDFA\uD83C\uDDF8", "Americas", "الأمريكتان", true),
+            new RegionItem("GB", "المملكة المتحدة", "United Kingdom", "\uD83C\uDDEC\uD83C\uDDE7", "Europe", "أوروبا", true),
+            new RegionItem("TW", "تايوان", "Taiwan", "\uD83C\uDDF9\uD83C\uDDFC", "Asia", "آسيا", true),
+            new RegionItem("SG", "سنغافورة", "Singapore", "\uD83C\uDDF8\uD83C\uDDEC", "Asia", "آسيا", true),
+            new RegionItem("KR", "كوريا الجنوبية", "South Korea", "\uD83C\uDDF0\uD83C\uDDF7", "Asia", "آسيا", true),
+            new RegionItem("HK", "هونغ كونغ", "Hong Kong", "\uD83C\uDDED\uD83C\uDDF0", "Asia", "آسيا", true),
+            // Rest of Asia
+            new RegionItem("MY", "ماليزيا", "Malaysia", "\uD83C\uDDF2\uD83C\uDDFE", "Asia", "آسيا", false),
+            new RegionItem("TH", "تايلاند", "Thailand", "\uD83C\uDDF9\uD83C\uDDED", "Asia", "آسيا", false),
+            new RegionItem("VN", "فيتنام", "Vietnam", "\uD83C\uDDFB\uD83C\uDDF3", "Asia", "آسيا", false),
+            new RegionItem("ID", "إندونيسيا", "Indonesia", "\uD83C\uDDEE\uD83C\uDDE9", "Asia", "آسيا", false),
+            new RegionItem("PH", "الفلبين", "Philippines", "\uD83C\uDDF5\uD83C\uDDED", "Asia", "آسيا", false),
+            new RegionItem("MO", "ماكاو", "Macau", "\uD83C\uDDF2\uD83C\uDDF4", "Asia", "آسيا", false),
+            new RegionItem("AE", "الإمارات العربية المتحدة", "UAE", "\uD83C\uDDE6\uD83C\uDDEA", "Middle East & Asia", "الشرق الأوسط وآسيا", false),
+            new RegionItem("IN", "الهند", "India", "\uD83C\uDDEE\uD83C\uDDF3", "Asia", "آسيا", false),
+            new RegionItem("TR", "تركيا", "Turkey", "\uD83C\uDDF9\uD83C\uDDF7", "Middle East & Europe", "الشرق الأوسط وأوروبا", false),
+            // Europe
+            new RegionItem("DE", "ألمانيا", "Germany", "\uD83C\uDDE9\uD83C\uDDEA", "Europe", "أوروبا", false),
+            new RegionItem("FR", "فرنسا", "France", "\uD83C\uDDEB\uD83C\uDDF7", "Europe", "أوروبا", false),
+            new RegionItem("NL", "هولندا", "Netherlands", "\uD83C\uDDF3\uD83C\uDDF1", "Europe", "أوروبا", false),
+            new RegionItem("IT", "إيطاليا", "Italy", "\uD83C\uDDEE\uD83C\uDDF9", "Europe", "أوروبا", false),
+            new RegionItem("ES", "إسبانيا", "Spain", "\uD83C\uDDEA\uD83C\uDDF8", "Europe", "أوروبا", false),
+            new RegionItem("CH", "سويسرا", "Switzerland", "\uD83C\uDDE8\uD83C\uDDED", "Europe", "أوروبا", false),
+            new RegionItem("SE", "السويد", "Sweden", "\uD83C\uDDF8\uD83C\uDDEA", "Europe", "أوروبا", false),
+            new RegionItem("PL", "بولندا", "Poland", "\uD83C\uDDF5\uD83C\uDDF1", "Europe", "أوروبا", false),
+            new RegionItem("PT", "البرتغال", "Portugal", "\uD83C\uDDF5\uD83C\uDDF9", "Europe", "أوروبا", false),
+            new RegionItem("IE", "أيرلندا", "Ireland", "\uD83C\uDDEE\uD83C\uDDEA", "Europe", "أوروبا", false),
+            new RegionItem("RU", "روسيا", "Russia", "\uD83C\uDDF7\uD83C\uDDFA", "Europe", "أوروبا", false),
+            // Americas, Oceania, Africa, China
+            new RegionItem("CA", "كندا", "Canada", "\uD83C\uDDE8\uD83C\uDDE6", "Americas", "الأمريكتان", false),
+            new RegionItem("AU", "أستراليا", "Australia", "\uD83C\uDDE6\uD83C\uDDFA", "Oceania", "أوقيانوسيا", false),
+            new RegionItem("NZ", "نيوزيلندا", "New Zealand", "\uD83C\uDDF3\uD83C\uDDFF", "Oceania", "أوقيانوسيا", false),
+            new RegionItem("BR", "البرازيل", "Brazil", "\uD83C\uDDE7\uD83C\uDDF7", "Americas", "الأمريكتان", false),
+            new RegionItem("MX", "المكسيك", "Mexico", "\uD83C\uDDF2\uD83C\uDDFD", "Americas", "الأمريكتان", false),
+            new RegionItem("AR", "الأرجنتين", "Argentina", "\uD83C\uDDE6\uD83C\uDDF7", "Americas", "الأمريكتان", false),
+            new RegionItem("ZA", "جنوب أفريقيا", "South Africa", "\uD83C\uDDFF\uD83C\uDDE6", "Africa", "أفريقيا", false),
+            new RegionItem("CN", "الصين (البر الرئيسي)", "China", "\uD83C\uDDE8\uD83C\uDDF3", "Asia", "آسيا", false)
     ));
 
     private static final List<CarrierItem> CARRIERS = Collections.unmodifiableList(Arrays.asList(
@@ -127,9 +144,9 @@ public final class RegionCatalog {
             new CarrierItem("GB", "O2 UK", "O2 - UK", "O2", "23410"),
             new CarrierItem("GB", "Three UK", "3 UK", "3", "23420"),
             // TW
-            new CarrierItem("TW", "中华电信 (Chunghwa)", "Chunghwa Telecom", "CHT", "46692"),
-            new CarrierItem("TW", "台湾大哥大 (Taiwan Mobile)", "Taiwan Mobile", "TWM", "46697"),
-            new CarrierItem("TW", "远传电信 (FarEasTone)", "FarEasTone", "FET", "46601"),
+            new CarrierItem("TW", "Chunghwa Telecom", "Chunghwa Telecom", "CHT", "46692"),
+            new CarrierItem("TW", "Taiwan Mobile", "Taiwan Mobile", "TWM", "46697"),
+            new CarrierItem("TW", "FarEasTone", "FarEasTone", "FET", "46601"),
             // SG
             new CarrierItem("SG", "Singtel", "Singtel", "Singtel", "52501"),
             new CarrierItem("SG", "StarHub", "StarHub", "StarHub", "52505"),
@@ -164,7 +181,7 @@ public final class RegionCatalog {
             new CarrierItem("PH", "Smart Communications", "SMART", "SMART", "51503"),
             new CarrierItem("PH", "DITO Telecommunity", "DITO", "DITO", "51566"),
             // MO
-            new CarrierItem("MO", "澳门电讯 (CTM)", "CTM", "CTM", "45501"),
+            new CarrierItem("MO", "CTM", "CTM", "CTM", "45501"),
             new CarrierItem("MO", "3 Macau", "3 Macau", "3MO", "45503"),
             // AE
             new CarrierItem("AE", "Etisalat (e&)", "e&", "e&", "42402"),
@@ -241,9 +258,9 @@ public final class RegionCatalog {
             new CarrierItem("ZA", "Vodacom", "Vodacom", "Vodacom", "65501"),
             new CarrierItem("ZA", "MTN ZA", "MTN-SA", "MTN", "65510"),
             // CN
-            new CarrierItem("CN", "中国移动", "China Mobile", "CMCC", "46000"),
-            new CarrierItem("CN", "中国联通", "China Unicom", "CUCC", "46001"),
-            new CarrierItem("CN", "中国电信", "China Telecom", "CTCC", "46011")
+            new CarrierItem("CN", "China Mobile", "China Mobile", "CMCC", "46000"),
+            new CarrierItem("CN", "China Unicom", "China Unicom", "CUCC", "46001"),
+            new CarrierItem("CN", "China Telecom", "China Telecom", "CTCC", "46011")
     ));
 
     private static final Map<String, RegionItem> REGION_BY_CODE = new LinkedHashMap<>();

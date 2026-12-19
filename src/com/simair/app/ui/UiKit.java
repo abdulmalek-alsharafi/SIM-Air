@@ -38,36 +38,80 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.simair.app.core.DeviceEnvDetector;
 import com.simair.app.core.OriginBackupStore;
+import com.simair.app.i18n.L;
 import java.lang.reflect.Method;
 
 /**
- * Apple HIG × 全品牌 Android 系统自适应视觉引擎：
- * 1) 以 Apple Human Interface Guidelines (Liquid Glass / Inset Grouped / Concentricity / Semantic Color) 为核心骨架；
- * 2) 自动识别当前设备 ROM（OriginOS / HyperOS / ColorOS / One UI / HarmonyOS / MagicOS / OxygenOS / Flyme / Pixel）
- *    与 Android 版本 (API 26–37+)，动态融合对应系统的几何圆角、色彩韵律、玻璃质感与人机留白；
- * 3) 内置纯矢量自绘 Apple 组件：iOS 弹簧开关 (AppleSwitchView)、环形隐蔽度仪表盘 (StealthRingView)、
- *    iOS 滑块分段控制器 (SegmentedControlView)、顶部柔和环境光晕背景 (AmbientHeaderBg)。
+ * Apple HIG x all-brand Android adaptive visual engine:
+ * 1) Built on the Apple Human Interface Guidelines (Liquid Glass / Inset Grouped /
+ *    Concentricity / Semantic Color);
+ * 2) Detects the device ROM (OriginOS / HyperOS / ColorOS / One UI / HarmonyOS /
+ *    MagicOS / OxygenOS / Flyme / Pixel) and Android version (API 26-37+) and blends
+ *    in that system's corner geometry, color rhythm, glass feel and spacing;
+ * 3) Built-in pure-vector Apple components: iOS spring switch (AppleSwitchView),
+ *    stealth ring gauge (StealthRingView), iOS sliding segmented control
+ *    (SegmentedControlView) and the soft ambient header glow background.
  */
 public final class UiKit {
 
     public enum UiStyleMode {
-        AUTO("自动适配", "按识别到的系统自动匹配"),
-        APPLE_GLASS("Apple Liquid Glass", "纯净苹果液态玻璃与 iOS 留白"),
-        ORIGIN_OS("OriginOS 原子光感", "蓝河青蓝通透 · 24dp 原子连续圆角"),
-        HYPER_OS("HyperOS 澎湃极简", "澎湃蓝调 · 高对比轻盈留白"),
-        COLOR_OS("ColorOS 水生流体", "温润流体色板 · 柔和通透卡片"),
-        ONE_UI("One UI 舒适大留白", "大视区下拉友好 · 26dp 极润圆角"),
-        HARMONY_MAGIC("Harmony / MagicOS", "鸿蒙雅致钴蓝 · 细腻高光描边"),
-        OXYGEN_OS("OxygenOS 无负担", "高对比秩序感 · 利落精准圆角"),
-        FLYME("Flyme 清雅呼吸", "清雅翠蓝 · 纤细呼吸感分隔"),
-        PIXEL_AOSP("Pixel 动态取色", "Android 12+ 壁纸莫奈取色融合");
+        AUTO("Auto", "التكيف التلقائي",
+                "Matches the detected system automatically",
+                "يطابق النظام المكتشف تلقائيًا"),
+        APPLE_GLASS("Apple Liquid Glass", "Apple Liquid Glass",
+                "Pure Apple liquid glass with iOS spacing",
+                "زجاج آبل السائل النقي مع مسافات iOS"),
+        ORIGIN_OS("OriginOS Atomic Glow", "OriginOS التوهج الذري",
+                "Blue-river translucency \u00b7 24dp atomic continuous corners",
+                "شفافية زرقاء نهرية \u00b7 زوايا ذرية متصلة 24dp"),
+        HYPER_OS("HyperOS Minimal", "HyperOS البسيط",
+                "Vivid blue tones \u00b7 high-contrast airy spacing",
+                "درجات زرقاء حيوية \u00b7 مسافات واسعة عالية التباين"),
+        COLOR_OS("ColorOS Fluid", "ColorOS الانسيابي",
+                "Warm fluid palette \u00b7 soft translucent cards",
+                "لوحة ألوان انسيابية دافئة \u00b7 بطاقات ناعمة شفافة"),
+        ONE_UI("One UI Comfort", "One UI المريح",
+                "Large one-hand reach area \u00b7 26dp soft corners",
+                "مساحة كبيرة لليد الواحدة \u00b7 زوايا ناعمة 26dp"),
+        HARMONY_MAGIC("Harmony / MagicOS", "Harmony / MagicOS",
+                "Elegant cobalt blue \u00b7 fine highlight strokes",
+                "أزرق كوبالت أنيق \u00b7 حدود مضيئة رفيعة"),
+        OXYGEN_OS("OxygenOS Burdenless", "OxygenOS الخفيف",
+                "High-contrast order \u00b7 crisp precise corners",
+                "تنظيم عالي التباين \u00b7 زوايا حادة دقيقة"),
+        FLYME("Flyme Serene", "Flyme الهادئ",
+                "Serene teal blue \u00b7 fine breathing dividers",
+                "أزرق مخضر هادئ \u00b7 فواصل رفيعة مريحة"),
+        PIXEL_AOSP("Pixel Dynamic Color", "Pixel الألوان الديناميكية",
+                "Android 12+ wallpaper Monet color blending",
+                "دمج ألوان مونيه من الخلفية في Android 12+");
 
+        // English base text, kept for existing callers that read the fields
+        // directly. Prefer title() / desc(), which follow the active language.
         public final String title;
         public final String desc;
+        public final String titleEn;
+        public final String titleAr;
+        public final String descEn;
+        public final String descAr;
 
-        UiStyleMode(String title, String desc) {
-            this.title = title;
-            this.desc = desc;
+        UiStyleMode(String titleEn, String titleAr, String descEn, String descAr) {
+            this.titleEn = titleEn;
+            this.titleAr = titleAr;
+            this.descEn = descEn;
+            this.descAr = descAr;
+            this.title = titleEn;
+            this.desc = descEn;
+        }
+
+        /** Localized title for the active language. */
+        public String title() {
+            return L.t(titleEn, titleAr);
+        }
+
+        /** Localized description for the active language. */
+        public String desc() {
+            return L.t(descEn, descAr);
         }
 
         public static UiStyleMode parse(String raw) {
@@ -80,7 +124,8 @@ public final class UiKit {
     }
 
     /**
-     * 完整视觉设计令牌（语义颜色 + 同心圆角几何 + 系统专属人机参数）。
+     * Full visual design tokens (semantic colors + concentric corner geometry
+     * + per-system ergonomics parameters).
      */
     public static final class Palette {
         public final boolean dark;
@@ -89,7 +134,7 @@ public final class UiKit {
         public final UiStyleMode resolvedStyle;
         public final String activeStyleName;
 
-        // 语义颜色
+        // Semantic colors
         public final int bg;
         public final int surface;
         public final int surfaceAlt;
@@ -116,7 +161,7 @@ public final class UiKit {
         public final int ambientGlow;
         public final int shadowTint;
 
-        // 同心圆角与版式几何参数（按系统 + 屏幕宽度自动适配）
+        // Concentric corners and layout geometry (adapted to system + screen width)
         public final float cardRadiusDp;
         public final float innerRadiusDp;
         public final float pillRadiusDp;
@@ -130,18 +175,19 @@ public final class UiKit {
             this.device = device;
             this.selectedMode = selectedMode;
             this.resolvedStyle = resolveStyle(selectedMode, device);
+            // English base text for existing field readers; prefer activeStyleName().
             this.activeStyleName = selectedMode == UiStyleMode.AUTO
-                    ? (device.osDisplayName + " 自动适配")
+                    ? (device.osDisplayName + " Auto")
                     : resolvedStyle.title;
 
-            // 默认 Apple HIG 基准几何
+            // Default Apple HIG baseline geometry
             float cRad = 22f;
             float iRad = 13f;
             float sRad = 28f;
             int padH = device.isCompactScreen ? 14 : 18;
             int extraTop = 0;
 
-            // 默认 Apple HIG 语义色板
+            // Default Apple HIG semantic palette
             int cBg = dark ? 0xFF000000 : 0xFFF2F2F7;
             int cSurface = dark ? 0xFF1C1C1E : 0xFFFFFFFF;
             int cSurfaceAlt = dark ? 0xFF2C2C2E : 0xFFF5F5F8;
@@ -163,7 +209,7 @@ public final class UiKit {
 
             switch (resolvedStyle) {
                 case ORIGIN_OS:
-                    // OriginOS 原子流体 + 蓝河通透光感
+                    // OriginOS atomic fluid + blue-river translucency
                     cRad = 24f;
                     iRad = 14f;
                     sRad = 30f;
@@ -180,7 +226,7 @@ public final class UiKit {
                     break;
 
                 case HYPER_OS:
-                    // HyperOS 澎湃清透留白
+                    // HyperOS clear, airy spacing
                     cRad = 24f;
                     iRad = 14f;
                     sRad = 28f;
@@ -193,7 +239,7 @@ public final class UiKit {
                     break;
 
                 case COLOR_OS:
-                    // ColorOS 水生柔和流体
+                    // ColorOS soft aqueous fluid
                     cRad = 22f;
                     iRad = 13f;
                     sRad = 28f;
@@ -206,11 +252,11 @@ public final class UiKit {
                     break;
 
                 case ONE_UI:
-                    // Samsung One UI 大留白单手视区 + 26dp 极润圆角
+                    // Samsung One UI large one-hand area + 26dp soft corners
                     cRad = 26f;
                     iRad = 16f;
                     sRad = 32f;
-                    extraTop = 26; // 顶部额外呼吸留白，符合 One UI 单手触达工学
+                    extraTop = 26; // Extra top breathing room for One UI one-hand reach
                     cBg = dark ? 0xFF000000 : 0xFFF2F2F5;
                     cSurface = dark ? 0xFF17171A : 0xFFFFFFFF;
                     cSurfaceAlt = dark ? 0xFF242429 : 0xFFF4F4F8;
@@ -220,7 +266,7 @@ public final class UiKit {
                     break;
 
                 case HARMONY_MAGIC:
-                    // HarmonyOS / MagicOS 雅致珍珠雾面 + 鸿蒙钴蓝
+                    // HarmonyOS / MagicOS elegant pearl matte + cobalt blue
                     cRad = 22f;
                     iRad = 13f;
                     sRad = 28f;
@@ -233,7 +279,7 @@ public final class UiKit {
                     break;
 
                 case OXYGEN_OS:
-                    // OxygenOS 无负担极简 + 精准 18dp 几何
+                    // OxygenOS burdenless minimalism + precise 18dp geometry
                     cRad = 18f;
                     iRad = 11f;
                     sRad = 24f;
@@ -246,7 +292,7 @@ public final class UiKit {
                     break;
 
                 case FLYME:
-                    // Flyme 清雅通透
+                    // Flyme serene translucency
                     cRad = 20f;
                     iRad = 12f;
                     sRad = 26f;
@@ -259,7 +305,7 @@ public final class UiKit {
                     break;
 
                 case PIXEL_AOSP:
-                    // Pixel / Android 12+ 真实系统莫奈动态取色（自动降级 Apple 蓝）
+                    // Pixel / Android 12+ real Monet dynamic color (falls back to Apple blue)
                     cRad = 24f;
                     iRad = 14f;
                     sRad = 28f;
@@ -277,7 +323,7 @@ public final class UiKit {
 
                 case APPLE_GLASS:
                 default:
-                    // 保持纯正 Apple HIG Liquid Glass 色板
+                    // Keep the pure Apple HIG Liquid Glass palette
                     break;
             }
 
@@ -314,6 +360,13 @@ public final class UiKit {
             this.pagePaddingDp = padH;
             this.headerExtraTopDp = extraTop;
             this.maxContentWidthDp = device.isWideScreen ? 560 : 0;
+        }
+
+        /** Localized active style name for the active language. */
+        public String activeStyleName() {
+            return selectedMode == UiStyleMode.AUTO
+                    ? L.f("%1$s Auto", "%1$s تلقائي", device.osDisplayName)
+                    : resolvedStyle.title();
         }
     }
 
@@ -390,7 +443,7 @@ public final class UiKit {
         }
     }
 
-    /** 兼容 Android 8 ~ Android 17 的全版本沉浸式边缘到边缘窗口适配 */
+    /** Immersive edge-to-edge window setup for Android 8 through Android 17. */
     public static void setupAdaptiveEdgeToEdge(Window w, Palette pal) {
         if (w == null || pal == null) return;
         try {
@@ -431,7 +484,7 @@ public final class UiKit {
         } catch (Throwable ignored) {}
     }
 
-    /** Android 12+ (API 31+) 硬件级弹窗背景毛玻璃，低版本自动优雅跳过 */
+    /** Android 12+ (API 31+) hardware window blur behind dialogs; skipped on older versions. */
     public static void applyWindowBlurIfSupported(Window w, Context ctx, int blurRadiusDp) {
         if (w == null || ctx == null || Build.VERSION.SDK_INT < 31) return;
         try {
@@ -444,7 +497,7 @@ public final class UiKit {
         } catch (Throwable ignored) {}
     }
 
-    /** 苹果风柔和弥散阴影（API 28+ 自动柔化投影色，杜绝 Android 默认黑脏阴影） */
+    /** Apple-style soft diffuse shadow (API 28+ softens the shadow color). */
     public static void applySoftElevation(View v, Context ctx, Palette pal, float elevDp) {
         if (v == null) return;
         v.setElevation(dp(ctx, elevDp));
@@ -476,7 +529,7 @@ public final class UiKit {
         return gd;
     }
 
-    /** 带 Liquid Glass 微高光描边的液态玻璃卡片/悬浮胶囊背景 */
+    /** Liquid glass card / floating capsule background with a fine highlight rim. */
     public static Drawable glassSurface(Context ctx, Palette pal, float radiusDp) {
         GradientDrawable gd = new GradientDrawable();
         gd.setShape(GradientDrawable.RECTANGLE);
@@ -486,13 +539,13 @@ public final class UiKit {
         return gd;
     }
 
-    /** 苹果标准分组白卡片（浅色纯净无黑框，深色带 1px 细腻玻璃高光） */
+    /** Apple standard grouped card (clean in light mode, 1px glass highlight in dark). */
     public static Drawable appleCard(Context ctx, Palette pal) {
         return roundRect(ctx, pal.surface, pal.cardRadiusDp,
                 pal.dark ? 0x1EFFFFFF : 0x0A000000, pal.dark ? 0.65f : 0.5f);
     }
 
-    /** 苹果风纯色实心主按钮：纯净单色填充 + 胶囊全圆角 + 细腻按压涟漪（无渐变） */
+    /** Apple-style solid primary button: flat fill + full capsule corners + press ripple. */
     public static Drawable primaryGradientPill(Context ctx, Palette pal) {
         GradientDrawable gd = new GradientDrawable();
         gd.setShape(GradientDrawable.RECTANGLE);
@@ -508,7 +561,7 @@ public final class UiKit {
         return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
     }
 
-    /** 透明背景按压高亮（专用于 Apple Inset Grouped 列表行） */
+    /** Transparent press highlight for Apple Inset Grouped list rows. */
     public static RippleDrawable rippleInsetRow(Context ctx, Palette pal, float topRadDp, float botRadDp) {
         GradientDrawable mask = new GradientDrawable();
         mask.setShape(GradientDrawable.RECTANGLE);
@@ -526,18 +579,18 @@ public final class UiKit {
         return gd;
     }
 
-    /** Apple 极细发丝分隔线 (1px ~ 0.6dp)，支持左侧图标缩进 */
+    /** Apple hairline separator (1px ~ 0.6dp) with a start-side icon indent. */
     public static View makeHairline(Context ctx, Palette pal, int startMarginDp) {
         View v = new View(ctx);
         v.setBackgroundColor(pal.hairline);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(ctx, 0.55f)));
-        lp.leftMargin = dp(ctx, startMarginDp);
+        lp.setMarginStart(dp(ctx, startMarginDp));
         v.setLayoutParams(lp);
         return v;
     }
 
-    /** 轻量苹果触感按压回弹 */
+    /** Light Apple-style press bounce. */
     public static void attachPressBounce(final View v) {
         attachPressBounce(v, 0.968f);
     }
@@ -564,7 +617,7 @@ public final class UiKit {
         });
     }
 
-    /** 顶部极淡苹果环境氛围光晕背景 */
+    /** Very faint Apple ambient glow background at the top. */
     public static Drawable ambientCanvasBackground(final Palette pal) {
         return new Drawable() {
             private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -586,7 +639,7 @@ public final class UiKit {
                     lastH = h;
                     float radius = Math.max(w * 0.92f, 400f);
                     glowPaint.setShader(new RadialGradient(
-                            w * 0.72f, -h * 0.04f, radius,
+                            (L.isRtl() ? w * 0.28f : w * 0.72f), -h * 0.04f, radius,
                             new int[]{pal.ambientGlow, 0x00000000},
                             new float[]{0f, 1f},
                             Shader.TileMode.CLAMP));
@@ -601,9 +654,11 @@ public final class UiKit {
     }
 
     /**
-     * iOS 26 风格顶部渐进雾化遮罩（Progressive Feather Scrim）：
-     * - 顶部状态栏与导航栏区近乎纯色承托（彻底防止文字透底干扰时间/信号栏）；
-     * - 下沿通过 8 段余弦平滑衰减至 0% 透明，杜绝生硬横切线，让卡片如薄雾般自然融入顶栏。
+     * iOS 26-style top progressive feather scrim:
+     * - Near-solid backing behind the status/navigation bars so scrolled text
+     *   never shows through the clock/signal area;
+     * - Fades to 0% over 8 cosine steps at the bottom edge, so cards melt
+     *   into the top bar like mist with no hard cut line.
      */
     public static Drawable topProgressiveScrim(final Palette pal) {
         return new Drawable() {
@@ -621,14 +676,14 @@ public final class UiKit {
                     lastH = h;
                     int base = pal.bg;
                     int[] colors = new int[]{
-                            withAlpha(base, 0xFF), // 0.00 状态栏顶：100% 洁净不透底
-                            withAlpha(base, 0xFD), // 0.42 状态栏底 + 标题核心：99%
-                            withAlpha(base, 0xF2), // 0.56 导航按钮中部：95%
-                            withAlpha(base, 0xD8), // 0.68 按钮下沿开始柔和雾化：85%
-                            withAlpha(base, 0xA3), // 0.78 余弦中段：64%
-                            withAlpha(base, 0x5E), // 0.87 余弦柔光：37%
-                            withAlpha(base, 0x24), // 0.94 极淡微雾：14%
-                            withAlpha(base, 0x00)  // 1.00 完全透明无缝衔接：0%
+                            withAlpha(base, 0xFF), // 0.00 top of status bar: 100% opaque
+                            withAlpha(base, 0xFD), // 0.42 status bar bottom + title core: 99%
+                            withAlpha(base, 0xF2), // 0.56 middle of nav buttons: 95%
+                            withAlpha(base, 0xD8), // 0.68 buttons start feathering: 85%
+                            withAlpha(base, 0xA3), // 0.78 cosine midpoint: 64%
+                            withAlpha(base, 0x5E), // 0.87 soft cosine tail: 37%
+                            withAlpha(base, 0x24), // 0.94 faint mist: 14%
+                            withAlpha(base, 0x00)  // 1.00 fully transparent, seamless: 0%
                     };
                     float[] stops = new float[]{
                             0.00f, 0.42f, 0.56f, 0.68f, 0.78f, 0.87f, 0.94f, 1.00f
@@ -653,7 +708,7 @@ public final class UiKit {
         };
     }
 
-    /** 底部悬浮液态玻璃渐隐遮罩（平滑 5 段余弦衰减） */
+    /** Bottom floating liquid-glass fade scrim (smooth 5-step cosine decay). */
     public static Drawable bottomFadeScrim(Palette pal) {
         return new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -667,7 +722,7 @@ public final class UiKit {
     }
 
     // =========================================================================
-    //  自绘苹果旗舰组件 1：iOS 18/26 物理弹簧开关 (AppleSwitchView)
+    //  Custom Apple component 1: iOS 18/26 physical spring switch (AppleSwitchView)
     // =========================================================================
     public static final class AppleSwitchView extends View {
         public interface OnCheckedChangeListener {
@@ -775,10 +830,12 @@ public final class UiKit {
             float extraW = pressStretch * dp(getContext(), 4.5f);
             float thumbW = baseSize + extraW;
             float travel = w - pad * 2f - thumbW;
-            float left = pad + travel * Math.max(0f, Math.min(1f, progress));
+            float p = Math.max(0f, Math.min(1f, progress));
+            // RTL: off rests at the start (right), on travels to the end (left).
+            float left = pad + travel * (L.isRtl() ? (1f - p) : p);
             thumbRect.set(left, pad, left + thumbW, pad + baseSize);
 
-            // 精致白球柔光投影
+            // Soft glow shadow under the white thumb
             shadowPaint.setColor(0x00000000);
             shadowPaint.setShadowLayer(dp(getContext(), 3.2f), 0f, dp(getContext(), 1.4f), 0x36000000);
             canvas.drawRoundRect(thumbRect, baseSize * 0.5f, baseSize * 0.5f, shadowPaint);
@@ -797,7 +854,7 @@ public final class UiKit {
     }
 
     // =========================================================================
-    //  自绘苹果旗舰组件 2：Apple Health 风格环形隐蔽度仪表盘 (StealthRingView)
+    //  Custom Apple component 2: Apple Health-style stealth ring gauge (StealthRingView)
     // =========================================================================
     public static final class StealthRingView extends View {
         private final Palette pal;
@@ -806,7 +863,8 @@ public final class UiKit {
         private int ringColor;
         private int ringEndColor;
         private String centerTitle = "0/6";
-        private String centerSub = "隐蔽度";
+        // 0 = stealth, 1 = clean, 2 = partial, 3 = exposed; text resolved at draw time.
+        private int centerSubState = 0;
         private ValueAnimator animator;
 
         private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -847,15 +905,15 @@ public final class UiKit {
             if (score >= maxScore) {
                 ringColor = pal.ok;
                 ringEndColor = pal.dark ? 0xFF5EE888 : 0xFF20B552;
-                centerSub = "纯净";
+                centerSubState = 1;
             } else if (score >= 4) {
                 ringColor = pal.warn;
                 ringEndColor = 0xFFFFB84D;
-                centerSub = "部分";
+                centerSubState = 2;
             } else {
                 ringColor = pal.err;
                 ringEndColor = 0xFFFF6961;
-                centerSub = "暴露";
+                centerSubState = 3;
             }
             if (animator != null) animator.cancel();
             animator = ValueAnimator.ofFloat(animFraction, frac);
@@ -894,14 +952,21 @@ public final class UiKit {
             float cx = w * 0.5f;
             float cy = h * 0.5f;
             canvas.drawText(centerTitle, cx, cy + dp(getContext(), 2.5f), titlePaint);
+            String centerSub = centerSubState == 1 ? L.t("Clean", "نقي")
+                    : centerSubState == 2 ? L.t("Partial", "جزئي")
+                    : centerSubState == 3 ? L.t("Exposed", "مكشوف")
+                    : L.t("Stealth", "التخفي");
             canvas.drawText(centerSub, cx, cy + dp(getContext(), 14.5f), subPaint);
         }
     }
 
     // =========================================================================
-    //  自绘苹果旗舰组件 3：iOS 26 液态玻璃可拖动滑块分段控制器 (SegmentedControlView)
-    //  - 滑块直接在背景 Canvas 绘制，物理上永不遮挡文字（彻底根除 Elevation Z-Order Bug）
-    //  - 支持点击平滑切换 + 手指按住跟手拖动 + 速度感知轻甩切换 + 中点触感震动反馈
+    //  Custom Apple component 3: iOS 26 liquid-glass draggable segmented control
+    //  (SegmentedControlView)
+    //  - The thumb is drawn on the background canvas, so it can never cover the
+    //    labels (no elevation z-order bug);
+    //  - Tap to switch smoothly, drag to follow the finger, velocity-aware flick
+    //    to switch, haptic tick at slot midpoints.
     // =========================================================================
     public static final class SegmentedControlView extends FrameLayout {
         public interface OnSegmentSelected {
@@ -915,8 +980,8 @@ public final class UiKit {
 
         private int selectedIndex = 0;
         private int count = 0;
-        private float thumbPos = 0f;       // 连续浮点位置 [0, count - 1]
-        private float pressScale = 1f;     // 按住拖动时微微放大（Liquid Glass 阻尼质感）
+        private float thumbPos = 0f;       // Continuous position [0, count - 1]
+        private float pressScale = 1f;     // Slight grow while dragging (liquid-glass damping)
         private boolean isDragging = false;
         private boolean dragMoved = false;
         private float downX = 0f;
@@ -943,10 +1008,11 @@ public final class UiKit {
             super(ctx);
             this.pal = pal;
             this.touchSlop = android.view.ViewConfiguration.get(ctx).getScaledTouchSlop();
+            L.applyDirection(this);
             int pad = dp(ctx, 4.5f);
             setPadding(pad, pad, pad, pad);
             setWillNotDraw(false);
-            setLayerType(LAYER_TYPE_SOFTWARE, null); // 保障柔和阴影在全版本 Android 细腻呈现
+            setLayerType(LAYER_TYPE_SOFTWARE, null); // Soft shadows render finely on every Android version
 
             trackPaint.setStyle(Paint.Style.FILL);
             trackPaint.setColor(pal.dark ? 0xFF1A1A20 : 0x110E172A);
@@ -998,7 +1064,7 @@ public final class UiKit {
                 View dot = new View(getContext());
                 dot.setBackground(circle(dotColors[i]));
                 LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(getContext(), 7), dp(getContext(), 7));
-                dLp.rightMargin = dp(getContext(), 6);
+                dLp.setMarginEnd(dp(getContext(), 6));
                 top.addView(dot, dLp);
 
                 TextView tTv = new TextView(getContext());
@@ -1032,7 +1098,7 @@ public final class UiKit {
             int nearest = Math.max(0, Math.min(count - 1, Math.round(thumbPos)));
             for (int i = 0; i < titleViews.size(); i++) {
                 float dist = Math.min(1f, Math.abs(thumbPos - i));
-                float focus = 1f - dist; // 1 = 选中态, 0 = 未选中态
+                float focus = 1f - dist; // 1 = selected, 0 = unselected
                 TextView t = titleViews.get(i);
                 TextView s = subViews.get(i);
                 t.setTextColor(blendArgb(pal.textSecondary, pal.textPrimary, focus));
@@ -1056,14 +1122,14 @@ public final class UiKit {
             float h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            // 1. 全胶囊温润底轨（Apple Concentric Capsule：r = h / 2）
+            // 1. Full-capsule track (Apple concentric capsule: r = h / 2)
             float rimInset = Math.max(0.5f, trackRimPaint.getStrokeWidth() * 0.5f);
             float trackR = h * 0.5f;
             trackRect.set(rimInset, rimInset, w - rimInset, h - rimInset);
             canvas.drawRoundRect(trackRect, trackR, trackR, trackPaint);
             canvas.drawRoundRect(trackRect, trackR, trackR, trackRimPaint);
 
-            // 2. 同心全圆润胶囊滑块（严格绘制在文字下方，绝不遮挡文字！）
+            // 2. Concentric capsule thumb (always drawn below the labels)
             if (count > 0) {
                 float padL = getPaddingLeft();
                 float padT = getPaddingTop();
@@ -1074,21 +1140,23 @@ public final class UiKit {
                 float segW = innerW / count;
 
                 float clampedPos = thumbPos;
-                // 边缘轻微橡皮筋过冲阻尼
+                // Slight rubber-band overshoot damping at the edges
                 if (clampedPos < 0f) {
                     clampedPos = clampedPos * 0.22f;
                 } else if (clampedPos > count - 1) {
                     clampedPos = (count - 1) + (clampedPos - (count - 1)) * 0.22f;
                 }
 
-                float baseLeft = padL + clampedPos * segW;
+                // RTL: index 0 sits at the right, so mirror the visual position.
+                float visualPos = L.isRtl() ? (count - 1 - clampedPos) : clampedPos;
+                float baseLeft = padL + visualPos * segW;
                 float cx = baseLeft + segW * 0.5f;
                 float cy = padT + innerH * 0.5f;
                 float halfW = (segW * 0.5f) * pressScale;
                 float halfH = (innerH * 0.5f) * (1f + (pressScale - 1f) * 0.55f);
                 thumbRect.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
 
-                // 同心饱满全胶囊圆角：r = thumbHeight / 2，彻底圆润饱满！
+                // Concentric full-capsule corners: r = thumbHeight / 2
                 float thumbR = thumbRect.height() * 0.5f;
                 thumbPaint.setShader(new LinearGradient(
                         0f, thumbRect.top, 0f, thumbRect.bottom,
@@ -1104,7 +1172,7 @@ public final class UiKit {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent ev) {
-            return true; // 统一由分段控制器接管点击与横向拖动手势
+            return true; // The segmented control owns tap and horizontal drag gestures
         }
 
         @Override
@@ -1127,8 +1195,9 @@ public final class UiKit {
                     dragMoved = false;
                     dragStartThumbPos = thumbPos;
 
-                    // 手指按在当前滑块上时给予液态玻璃微抬升反馈，同时不阻断纵向滚动
-                    int touchedIdx = Math.max(0, Math.min(count - 1, (int) ((downX - getPaddingLeft()) / segW)));
+                    // Pressing the current thumb gives a liquid-glass lift without
+                    // blocking vertical scrolling.
+                    int touchedIdx = indexAtX(downX, segW);
                     if (touchedIdx == selectedIndex) {
                         animatePressScale(1.028f);
                     }
@@ -1145,7 +1214,7 @@ public final class UiKit {
                             animatePressScale(1.032f);
                             if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                         } else if (Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx)) {
-                            // 纵向滚动优先交还 ScrollView，避免卡顿
+                            // Vertical scrolling wins: hand the gesture back to the ScrollView.
                             animatePressScale(1f);
                             return false;
                         }
@@ -1158,15 +1227,18 @@ public final class UiKit {
                         long now = ev.getEventTime();
                         long dt = now - lastTouchTime;
                         if (dt > 0) {
-                            velocityPxPerSec = (ev.getX() - lastTouchX) * 1000f / dt;
+                            // Velocity in logical (index) space: mirrored in RTL.
+                            velocityPxPerSec = (L.isRtl() ? -1f : 1f)
+                                    * (ev.getX() - lastTouchX) * 1000f / dt;
                         }
                         lastTouchX = ev.getX();
                         lastTouchTime = now;
 
-                        float rawPos = dragStartThumbPos + dx / segW;
+                        float logicalDx = L.isRtl() ? -dx : dx;
+                        float rawPos = dragStartThumbPos + logicalDx / segW;
                         thumbPos = Math.max(-0.35f, Math.min((count - 1) + 0.35f, rawPos));
 
-                        // 滑过槽位中点时给一次清脆触感震动反馈
+                        // Crisp haptic tick when crossing a slot midpoint
                         int crossed = Math.max(0, Math.min(count - 1, Math.round(thumbPos)));
                         if (crossed != lastHapticSlot) {
                             lastHapticSlot = crossed;
@@ -1183,10 +1255,10 @@ public final class UiKit {
 
                     int target;
                     if (!dragMoved) {
-                        // 纯点击：直接切到点击的 SIM 槽
-                        target = Math.max(0, Math.min(count - 1, (int) ((ev.getX() - getPaddingLeft()) / segW)));
+                        // Plain tap: switch straight to the tapped SIM slot.
+                        target = indexAtX(ev.getX(), segW);
                     } else {
-                        // 拖动释放：结合松手速度预测目标槽（轻甩即可切卡）
+                        // Drag release: project the target slot from release velocity.
                         float projected = thumbPos + (velocityPxPerSec / Math.max(1f, segW)) * 0.14f;
                         target = Math.max(0, Math.min(count - 1, Math.round(projected)));
                     }
@@ -1214,6 +1286,13 @@ public final class UiKit {
                     return true;
             }
             return super.onTouchEvent(ev);
+        }
+
+        /** Segment index under a physical x coordinate, mirrored in RTL. */
+        private int indexAtX(float x, float segW) {
+            int raw = Math.max(0, Math.min(count - 1,
+                    (int) ((x - getPaddingLeft()) / segW)));
+            return L.isRtl() ? (count - 1 - raw) : raw;
         }
 
         private void animateThumbTo(final int target) {
@@ -1248,7 +1327,7 @@ public final class UiKit {
         }
     }
 
-    /** API 28+ 精准字重（还原 Apple SF Pro 600/700/800 字重层次），旧版本自动回退 */
+    /** Precise API 28+ font weights (Apple SF Pro 600/700/800 hierarchy), with fallback. */
     public static Typeface boldTypeface(int weight) {
         if (Build.VERSION.SDK_INT >= 28) {
             return Typeface.create(Typeface.SANS_SERIF, weight, false);

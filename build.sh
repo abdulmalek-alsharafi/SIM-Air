@@ -124,7 +124,7 @@ if [ ! -f "$KEYSTORE" ]; then
     -keypass:env SIMAIR_STORE_PASS \
     -alias simair \
     -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=SIM Air, OU=Dev, O=KeYanken, L=Local, S=Local, C=CN"
+    -dname "CN=SIM Air, OU=Dev, O=abdulmalek-alsharafi, L=Local, S=Local, C=XX"
 fi
 
 # 8. Sign APK (v1 + v2 + v3)

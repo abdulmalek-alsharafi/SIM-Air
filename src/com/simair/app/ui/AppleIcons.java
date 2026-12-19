@@ -13,11 +13,12 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import com.simair.app.i18n.L;
 
 /**
- * 仿 Apple SF Symbols 几何矢量图标引擎：
- * 全部通过抗锯齿矢量路径实时绘制，在 mdpi ~ xxxhdpi 及任意缩放下保持 100% 刀锋清晰，
- * 彻底替代粗糙的 Emoji 与系统位图图标。
+ * Apple SF Symbols-style geometric vector icon engine: everything is drawn live
+ * from anti-aliased vector paths, staying razor sharp from mdpi to xxxhdpi at
+ * any scale, fully replacing crude emoji and system bitmap icons.
  */
 public final class AppleIcons {
 
@@ -61,7 +62,8 @@ public final class AppleIcons {
     }
 
     /**
-     * 生成 iOS 设置风格的圆角方徽章图标（30~32dp 柔和连续圆角底板 + 居中白色矢量图标）。
+     * Builds an iOS Settings-style rounded-square badge icon (30-32dp soft
+     * continuous-corner plate + centered white vector icon).
      */
     public static FrameLayout squircleBadge(Context ctx, int bgColor, Kind kind, int iconColor, float boxDp, float cornerDp) {
         int boxPx = UiKit.dp(ctx, boxDp);
@@ -125,10 +127,15 @@ public final class AppleIcons {
             float cx = b.exactCenterX();
             float cy = b.exactCenterY();
             float s = Math.min(w, h);
-            float u = s / 24f; // 24x24 逻辑坐标系
+            float u = s / 24f; // 24x24 logical coordinate space
 
             c.save();
             c.translate(cx - 12f * u, cy - 12f * u);
+            // Directional icons mirror in RTL: the drill-in chevron points to
+            // the end side, and the undo/back arrow points to the start side.
+            if (L.isRtl() && (kind == Kind.CHEVRON_RIGHT || kind == Kind.UNDO)) {
+                c.scale(-1f, 1f, 12f * u, 12f * u);
+            }
             path.reset();
 
             switch (kind) {
@@ -164,7 +171,7 @@ public final class AppleIcons {
                     break;
 
                 case SPARKLE_THEME:
-                    // 四角星主星 + 右上角小星（Apple Intelligence / 主题美学图标）
+                    // Four-point main star + small star at top end (Apple Intelligence / theme)
                     path.moveTo(11f * u, 3.2f * u);
                     path.quadTo(11f * u, 11f * u, 18.8f * u, 11f * u);
                     path.quadTo(11f * u, 11f * u, 11f * u, 18.8f * u);
@@ -172,7 +179,7 @@ public final class AppleIcons {
                     path.quadTo(11f * u, 11f * u, 11f * u, 3.2f * u);
                     path.close();
                     c.drawPath(path, fillPaint);
-                    // 右下角辅助星芒
+                    // Small accent sparkle at the bottom end
                     Path small = new Path();
                     small.moveTo(18.2f * u, 14.5f * u);
                     small.quadTo(18.2f * u, 18f * u, 21.5f * u, 18f * u);
@@ -215,7 +222,7 @@ public final class AppleIcons {
                     path.lineTo(5.0f * u, 6.0f * u);
                     path.close();
                     c.drawPath(path, strokePaint);
-                    // 内部小对勾
+                    // Small inner check mark
                     Path innerCheck = new Path();
                     innerCheck.moveTo(8.8f * u, 12.2f * u);
                     innerCheck.lineTo(11.1f * u, 14.5f * u);
@@ -224,7 +231,7 @@ public final class AppleIcons {
                     break;
 
                 case SIGNAL:
-                    // 蜂窝信号塔/阶梯信号条（类似 iOS 设置 → 蜂窝网络图标）
+                    // Cellular signal bars (like the iOS Settings cellular icon)
                     c.drawLine(5.5f * u, 18.5f * u, 5.5f * u, 15.0f * u, strokePaint);
                     c.drawLine(9.8f * u, 18.5f * u, 9.8f * u, 12.0f * u, strokePaint);
                     c.drawLine(14.2f * u, 18.5f * u, 14.2f * u, 8.8f * u, strokePaint);
@@ -301,7 +308,7 @@ public final class AppleIcons {
                     break;
 
                 case REPO_LINK:
-                    // 极简代码分支 / 开源仓库矢量图标（Git Branch 几何形态）
+                    // Minimal code-branch / open-source repo icon (git branch geometry)
                     c.drawCircle(7.5f * u, 6.2f * u, 2.3f * u, strokePaint);
                     c.drawCircle(7.5f * u, 17.8f * u, 2.3f * u, strokePaint);
                     c.drawCircle(16.5f * u, 8.8f * u, 2.3f * u, strokePaint);
@@ -312,7 +319,7 @@ public final class AppleIcons {
                     break;
 
                 case DOUYIN_NOTE:
-                    // 极简音符矢量图标（代表抖音作者标识）
+                    // Minimal music-note icon (author badge)
                     path.moveTo(13.2f * u, 4.2f * u);
                     path.lineTo(13.2f * u, 15.6f * u);
                     path.cubicTo(13.2f * u, 18.2f * u, 11.2f * u, 19.8f * u, 8.8f * u, 19.6f * u);
@@ -326,7 +333,7 @@ public final class AppleIcons {
                     break;
 
                 case BOLT:
-                    // Apple SF Symbols 闪电自动恢复图标
+                    // Apple SF Symbols bolt (auto-restore) icon
                     path.moveTo(13.4f * u, 3.2f * u);
                     path.lineTo(6.2f * u, 13.0f * u);
                     path.lineTo(11.6f * u, 13.0f * u);
@@ -338,7 +345,7 @@ public final class AppleIcons {
                     break;
 
                 case TERMINAL_ROOT:
-                    // Apple SF Symbols 终端/超级用户图标（圆角框 + >_）
+                    // Apple SF Symbols terminal / superuser icon (rounded box + >_)
                     rect.set(3.8f * u, 5.0f * u, 20.2f * u, 19.0f * u);
                     c.drawRoundRect(rect, 3.0f * u, 3.0f * u, strokePaint);
                     path.moveTo(7.4f * u, 9.4f * u);
@@ -349,7 +356,7 @@ public final class AppleIcons {
                     break;
 
                 case UPDATE_ARROW:
-                    // Apple SF Symbols 圆形向下更新/下载箭头图标
+                    // Apple SF Symbols circled down update/download arrow icon
                     c.drawCircle(12f * u, 12f * u, 8.6f * u, strokePaint);
                     c.drawLine(12f * u, 7.6f * u, 12f * u, 15.8f * u, strokePaint);
                     path.moveTo(8.6f * u, 12.6f * u);
@@ -359,7 +366,7 @@ public final class AppleIcons {
                     break;
 
                 case HEART:
-                    // Apple SF Symbols 圆润实心爱心图标（捐赠赞赏）
+                    // Apple SF Symbols rounded filled heart icon (donation)
                     path.moveTo(12f * u, 19.6f * u);
                     path.cubicTo(11.6f * u, 19.3f * u, 4.2f * u, 14.5f * u, 4.2f * u, 9.2f * u);
                     path.cubicTo(4.2f * u, 6.4f * u, 6.4f * u, 4.4f * u, 8.9f * u, 4.4f * u);
