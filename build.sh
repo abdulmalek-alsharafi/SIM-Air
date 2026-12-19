@@ -15,10 +15,10 @@ if [ ! -f "$ANDROID_JAR" ]; then
   exit 1
 fi
 
-WORK="/tmp/nrfr-build"
-KEYSTORE="$PROJ/scripts/nrfr-v2.jks"
+WORK="/tmp/simair-build"
+KEYSTORE="$PROJ/scripts/simair.jks"
 VER_NAME="$(python3 -c "import re, pathlib; s=pathlib.Path('$PROJ/AndroidManifest.xml').read_text(); print(re.search(r'versionName=\"([^\"]+)\"', s).group(1))")"
-OUT_APK="$PROJ/dist/NRFR-PRO-${VER_NAME}.apk"
+OUT_APK="$PROJ/dist/SIM-Air-${VER_NAME}.apk"
 
 rm -rf "$WORK"
 mkdir -p "$WORK/res_clean" "$WORK/compiled_res" "$WORK/gen" "$WORK/src_work" "$WORK/stubs_work" "$WORK/stub_classes" "$WORK/classes" "$WORK/dex" "$PROJ/dist" "$PROJ/scripts"
@@ -110,23 +110,29 @@ with zipfile.ZipFile(out_apk, 'r') as zchk:
         print(f"Verified resources.arsc: STORED, 4-byte aligned (offset={off})")
 PY
 
-# 7. Generate signing key if absent
+# 7. Keep signing credentials out of source control and process arguments.
+if [ -z "${SIMAIR_STORE_PASS:-}" ]; then
+  read -r -s -p "Local signing password (at least 6 characters): " SIMAIR_STORE_PASS
+  printf '\n'
+fi
+export SIMAIR_STORE_PASS
+
 if [ ! -f "$KEYSTORE" ]; then
   keytool -genkeypair -v \
     -keystore "$KEYSTORE" \
-    -storepass nrfrv2pass \
-    -keypass nrfrv2pass \
-    -alias nrfrv2 \
+    -storepass:env SIMAIR_STORE_PASS \
+    -keypass:env SIMAIR_STORE_PASS \
+    -alias simair \
     -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=NRFR, OU=Dev, O=NRFR, L=Local, S=Local, C=CN"
+    -dname "CN=SIM Air, OU=Dev, O=KeYanken, L=Local, S=Local, C=CN"
 fi
 
 # 8. Sign APK (v1 + v2 + v3)
 apksigner sign \
   --ks "$KEYSTORE" \
-  --ks-pass pass:nrfrv2pass \
-  --key-pass pass:nrfrv2pass \
-  --ks-key-alias nrfrv2 \
+  --ks-pass env:SIMAIR_STORE_PASS \
+  --key-pass env:SIMAIR_STORE_PASS \
+  --ks-key-alias simair \
   --out "$WORK/signed.apk" \
   "$WORK/aligned.apk"
 

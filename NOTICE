@@ -1,11 +1,11 @@
-NRFR PRO (https://github.com/ken-0819/NRFR-Pro)
+SIM Air (formerly NRFR PRO, https://github.com/ken-0819/SIM-Air)
 Copyright 2026 ken-0819 (KeYanken)
 
 ========================================================================
 ORIGINAL PROJECT ATTRIBUTION & UNOFFICIAL DERIVATIVE NOTICE
 ========================================================================
 
-NRFR PRO is an UNOFFICIAL community derivative and independent
+SIM Air is an UNOFFICIAL community derivative and independent
 re-implementation inspired by the open-source project "Nrfr":
 
   - Original Project : Ackites/Nrfr
@@ -15,7 +15,7 @@ re-implementation inspired by the open-source project "Nrfr":
   - Original License : Apache License 2.0
 
 Disclaimer of Affiliation:
-  NRFR PRO is NOT affiliated with, endorsed by, or maintained by
+  SIM Air is NOT affiliated with, endorsed by, or maintained by
   Antkites (Ackites). All trademarks, project names, and copyrights
   of the original project belong to their respective owners.
 
@@ -23,8 +23,11 @@ Summary of Modifications (Apache License 2.0, Section 4(b)):
   - Retained / Referenced from Ackites/Nrfr:
       * Core concept of rootless SIM country code modification via Android
         CarrierConfigLoader + Shizuku.
-      * Launcher adaptive icon assets (res/drawable/ic_launcher_foreground.xml
+      * Earlier NRFR PRO releases used launcher adaptive icon assets (res/drawable/ic_launcher_foreground.xml
         and res/mipmap-*/ic_launcher*).
+  - Changed in SIM Air 3.0.0 (package com.simair.app):
+      * Replaced launcher artwork, renamed app and package, updated UI,
+        and separated app settings, logs and release checks.
   - Independently Rewritten / Added in NRFR PRO (package com.github.nrfr.pro):
       * Pure native Java UI and build pipeline (replacing Jetpack Compose/Gradle)
         with Apple HIG styling and multi-ROM / Android 8–17 (API 26–37+) adaptation.

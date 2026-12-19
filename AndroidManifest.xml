@@ -1,17 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.github.nrfr.pro"
-    android:versionCode="34"
-    android:versionName="2.5.1">
+    package="com.simair.app"
+    android:versionCode="37"
+    android:versionName="3.0.0">
 
     <uses-sdk
         android:minSdkVersion="26"
         android:targetSdkVersion="35" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
@@ -33,10 +37,10 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Nrfr">
+        android:theme="@style/Theme.SimAir">
 
         <activity
-            android:name="com.github.nrfr.pro.MainActivity"
+            android:name="com.simair.app.MainActivity"
             android:configChanges="keyboardHidden|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale"
             android:exported="true"
             android:label="@string/app_name"
@@ -49,15 +53,15 @@
         </activity>
 
         <provider
-            android:name="com.github.nrfr.pro.core.NrfrShizukuProvider"
-            android:authorities="com.github.nrfr.pro.shizuku"
+            android:name="com.simair.app.core.SimAirShizukuProvider"
+            android:authorities="com.simair.app.shizuku"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <receiver
-            android:name="com.github.nrfr.pro.core.BootRestoreReceiver"
+            android:name="com.simair.app.core.BootRestoreReceiver"
             android:enabled="true"
             android:exported="true">
             <intent-filter>
@@ -68,7 +72,7 @@
         </receiver>
 
         <service
-            android:name="com.github.nrfr.pro.core.AutoRestoreJobService"
+            android:name="com.simair.app.core.AutoRestoreJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
@@ -78,7 +82,7 @@
     </application>
 
     <instrumentation
-        android:name="com.github.nrfr.pro.priv.PrivInstrumentation"
-        android:targetPackage="com.github.nrfr.pro" />
+        android:name="com.simair.app.priv.PrivInstrumentation"
+        android:targetPackage="com.simair.app" />
 
 </manifest>
